@@ -302,23 +302,30 @@ fn scope_paths(
     let output = BufReader::new(lsbom.stdout.take().unwrap());
     let result = output.split(b'\n').try_for_each(|line| -> io::Result<()> {
         let line = line?;
-        let Ok(line) = std::str::from_utf8(&line) else {
-            return Ok(());
-        };
-        let mut fields = line.split('\t');
-        let Some(relative) = fields
-            .next()
-            .and_then(|line| line.strip_prefix("\"./"))
-            .and_then(|line| line.strip_suffix('"'))
-            .filter(|line| !line.contains('"') && !line.chars().any(char::is_control))
-            .map(Path::new)
-            .filter(|path| {
-                path.components()
-                    .all(|component| matches!(component, Component::Normal(_)))
-            })
+        let invalid_entry = || io::Error::other("Cannot read a path entry in the receipt BOM");
+        let line = std::str::from_utf8(&line).map_err(|_| invalid_entry())?;
+        let mut fields = line.rsplitn(4, '\t');
+        let (Some(size), Some(checksum), Some(mode), Some(quoted_path)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
         else {
-            return Ok(());
+            return Err(invalid_entry());
         };
+        if quoted_path == "\".\"" {
+            return Ok(());
+        }
+        // lsbom adds outer quotes but leaves literal quotes in the pathname.
+        let relative = quoted_path
+            .strip_prefix("\"./")
+            .and_then(|line| line.strip_suffix('"'))
+            .filter(|line| !line.is_empty() && !line.chars().any(char::is_control))
+            .map(Path::new)
+            .ok_or_else(invalid_entry)?;
+        if relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Ok(());
+        }
         let path = root.join(relative);
         if is_application_path(&path, &application_dirs) {
             paths.insert(path, ArtifactKind::ApplicationBundle);
@@ -335,8 +342,6 @@ fn scope_paths(
         } else if path.ends_with("Contents/Info.plist")
             && let Some(bundle) = path.ancestors().nth(2)
             && is_application_path(bundle, &application_dirs)
-            && let (Some(mode), Some(checksum), Some(size), None) =
-                (fields.next(), fields.next(), fields.next(), fields.next())
             && mode.starts_with('-')
             && let (Ok(checksum), Ok(size)) = (checksum.parse(), size.parse())
         {

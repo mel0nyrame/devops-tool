@@ -346,37 +346,49 @@ fn cask_artifacts(
     })
 }
 
-fn cask_record_matches_bundle_id(record: &NSDictionary, bundle_id: &str) -> bool {
-    let Some(artifacts) =
-        field(record, "uninstall_artifacts").and_then(|value| value.downcast::<NSArray>().ok())
-    else {
-        return false;
-    };
+fn cask_record_matches_bundle_id(
+    record: &NSDictionary,
+    bundle_id: &str,
+) -> Result<bool, &'static str> {
     let matches_id = |value: Retained<AnyObject>| {
         value
             .downcast::<NSString>()
-            .is_ok_and(|value| value.to_string() == bundle_id)
+            .map(|value| value.to_string() == bundle_id)
+            .map_err(|_| "Invalid Homebrew cask quit identifier")
     };
     autoreleasepool(|_| {
-        artifacts.to_vec().into_iter().any(|artifact| {
-            artifact
+        let artifacts = field(record, "uninstall_artifacts")
+            .and_then(|value| value.downcast::<NSArray>().ok())
+            .ok_or("Missing or invalid Homebrew cask artifacts")?;
+        let mut matched = false;
+        for artifact in artifacts.to_vec() {
+            let artifact = artifact
                 .downcast::<NSDictionary>()
-                .ok()
-                .and_then(|artifact| field(&artifact, "uninstall"))
-                .and_then(|value| value.downcast::<NSArray>().ok())
-                .is_some_and(|actions| {
-                    actions.to_vec().into_iter().any(|action| {
-                        action
-                            .downcast::<NSDictionary>()
-                            .ok()
-                            .and_then(|action| field(&action, "quit"))
-                            .is_some_and(|value| match value.downcast::<NSArray>() {
-                                Ok(identifiers) => identifiers.to_vec().into_iter().any(matches_id),
-                                Err(identifier) => matches_id(identifier),
-                            })
-                    })
-                })
-        })
+                .map_err(|_| "Invalid Homebrew cask artifact")?;
+            let Some(actions) = field(&artifact, "uninstall") else {
+                continue;
+            };
+            let actions = actions
+                .downcast::<NSArray>()
+                .map_err(|_| "Invalid Homebrew cask uninstall actions")?;
+            for action in actions.to_vec() {
+                let action = action
+                    .downcast::<NSDictionary>()
+                    .map_err(|_| "Invalid Homebrew cask uninstall action")?;
+                let Some(quit) = field(&action, "quit") else {
+                    continue;
+                };
+                match quit.downcast::<NSArray>() {
+                    Ok(identifiers) => {
+                        for identifier in identifiers.to_vec() {
+                            matched |= matches_id(identifier)?;
+                        }
+                    }
+                    Err(identifier) => matched |= matches_id(identifier)?,
+                }
+            }
+        }
+        Ok(matched)
     })
 }
 
@@ -434,8 +446,15 @@ fn installation_record(
             return None;
         }
     };
-    if receipt_bundle_id.is_some_and(|id| !cask_record_matches_bundle_id(&record, id)) {
-        return None;
+    if let Some(id) = receipt_bundle_id {
+        match cask_record_matches_bundle_id(&record, id) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(reason) => {
+                record_issue(path, reason, issues);
+                return None;
+            }
+        }
     }
     let Some(source) =
         field(&record, "source").and_then(|value| value.downcast::<NSDictionary>().ok())

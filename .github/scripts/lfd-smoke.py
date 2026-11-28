@@ -255,6 +255,74 @@ class ContainerTests(IsolatedTests):
         self.assertTrue(container.is_dir())
         self.assertTrue(app.is_dir())
 
+    def test_cask_receipt_with_invalid_bundle_id_evidence_leaves_checks_incomplete(self):
+        bundle_id = "org.lfd.invalidcask"
+        container = make_container(self.home, bundle_id)
+        cask = self.root / "opt/homebrew/Caskroom/staged-cask"
+        app = make_app(cask / "1.0", "Staged.app", "Staged", bundle_id)
+        receipt = cask / ".metadata/INSTALL_RECEIPT.json"
+        receipt.parent.mkdir()
+        receipt.write_text(json.dumps({"source": {"version": "1.0"}, "uninstall_artifacts": [
+            {"uninstall": [{"quit": {}}]}, {"app": [app.name]},
+        ]}))
+
+        session = self.start()
+        session.search(bundle_id)
+        session.expect("Main program check incomplete")
+        session.expect(re.escape(str(container)))
+        session.expect("View only: required main program checks incomplete")
+        session.send(b"i")
+        session.expect(re.escape(str(receipt)))
+        session.quit()
+        self.assertTrue(container.is_dir())
+        self.assertTrue(app.is_dir())
+
+    def test_bom_keeps_literal_quotes_in_a_recorded_command_path(self):
+        bundle_id = "org.lfd.quotedcommand"
+        container = make_container(self.home, bundle_id)
+        command = self.root / "usr" / "local" / "bin" / 'receipt"tool'
+        command.parent.mkdir(parents=True)
+        command.write_text("synthetic executable")
+        command.chmod(0o700)
+        receipt = make_receipt(self.root, bundle_id, "Quoted command", "/usr/local")
+        make_receipt_bom(receipt, ["bin", f"bin/{command.name}"])
+
+        session = self.start()
+        session.search(bundle_id)
+        session.expect("Main program found in the checked locations")
+        session.expect("Registered .pkg receipt")
+        session.send(b"\x1b[B")
+        session.expect(re.escape(str(container)))
+        session.expect("View only: main program found")
+        session.quit()
+        self.assertTrue(container.is_dir())
+        self.assertEqual(command.read_text(), "synthetic executable")
+
+    def test_bom_with_an_unreadable_path_entry_leaves_checks_incomplete(self):
+        bundle_id = "org.lfd.multilinebom"
+        container = make_container(self.home, bundle_id)
+        commands = self.root / "usr" / "local" / "bin"
+        commands.mkdir(parents=True)
+        command = commands / "receipt\ntool"
+        command.write_text("synthetic executable")
+        command.chmod(0o700)
+        receipt = make_receipt(self.root, bundle_id, "Multiline command", "/usr/local/bin")
+        bom = receipt.with_suffix(".bom")
+        subprocess.run(["/usr/bin/mkbom", str(commands), str(bom)], check=True)
+
+        session = self.start()
+        session.search(bundle_id)
+        session.expect("Main program check incomplete")
+        session.expect("Registered .pkg receipt")
+        session.send(b"\x1b[B")
+        session.expect(re.escape(str(container)))
+        session.expect("View only: required main program checks incomplete")
+        session.send(b"i")
+        session.expect(re.escape(str(bom)))
+        session.quit()
+        self.assertTrue(container.is_dir())
+        self.assertEqual(command.read_text(), "synthetic executable")
+
     def test_unreadable_cask_receipt_keeps_an_exact_id_container_view_only(self):
         bundle_id = "org.lfd.unreadablecask"
         container = make_container(self.home, bundle_id)

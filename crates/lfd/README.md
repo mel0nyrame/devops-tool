@@ -38,6 +38,8 @@ An exact Bundle ID from app metadata narrows discovery to applications. Without 
 
 If a Caskroom directory matches the queried package name and its receipt is missing, the main-program check for that cask is incomplete. Press `i` to see the missing receipt path.
 
+When checking a cask receipt by Bundle ID, invalid uninstall metadata makes the check incomplete. A valid receipt may omit a `quit` action.
+
 Name lookup does not descend into user data directories or follow symbolic links, including command links on `PATH`. Matching user-data links can appear in the list with their targets uninspected. Missing search directories have no entries; read errors and failed metadata checks are reported separately. `lfd` does not search the whole home directory, browser data, or shell history.
 
 ## Registered `.pkg` receipts
@@ -46,7 +48,7 @@ Name lookup does not descend into user data directories or follow symbolic links
 
 Only currently existing recorded paths within the search scope above can appear in results. For a recorded `.app` path in an application directory, `lfd` checks the current bundle and reads its `Contents/Info.plist` without following symbolic links. A readable Bundle ID matching the package ID, or current metadata matching the recorded size and checksum, can corroborate the bundle. This does not verify its executable or prove current ownership. If a recorded `.app` path cannot be checked or its current bundle cannot be corroborated, `lfd` excludes it from the results and marks the main program check incomplete. Press `i` for the path and reason. The receipt alone, including a missing recorded path, does not establish whether the main program is present or absent. Receipts and receipt-matched paths are view-only.
 
-For a recorded path directly inside a `PATH` directory, `lfd` checks whether the file is currently executable. The command name can differ from the search term. A missing or unreadable BOM, or an error checking a recorded command path, makes the main-program check incomplete if no program was found.
+For a recorded path directly inside a `PATH` directory, `lfd` checks whether the file is currently executable. The command name can differ from the search term. A missing or unreadable BOM, a path entry that cannot be read from the BOM output, or an error checking a recorded command path makes the main-program check incomplete if no program was found.
 
 ## Search scope: shared reference contents
 
