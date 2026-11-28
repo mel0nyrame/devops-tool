@@ -50,21 +50,30 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
     loop {
         terminal.draw(|frame| match &view {
             View::Search => ui::draw_search(frame, &input, error),
-            View::Choose(check) => {
-                ui::draw_choices(frame, &check.matches, &mut selection, detail_scroll)
-            }
+            View::Choose(check) => ui::draw_choices(
+                frame,
+                input.trim(),
+                &check.matches,
+                &mut selection,
+                detail_scroll,
+            ),
             View::Results(report, mode) => match mode {
                 ResultsMode::Browse { empty_preview } => ui::draw_report(
                     frame,
+                    input.trim(),
                     report,
                     &mut selection,
                     &marked,
                     *empty_preview,
                     detail_scroll,
                 ),
-                ResultsMode::Issues => {
-                    ui::draw_issues(frame, &report.issues, &mut issue_selection, detail_scroll)
-                }
+                ResultsMode::Issues => ui::draw_issues(
+                    frame,
+                    input.trim(),
+                    &report.issues,
+                    &mut issue_selection,
+                    detail_scroll,
+                ),
                 ResultsMode::Review(action) => ui::draw_preview(
                     frame,
                     &preview_items(report, &marked),

@@ -28,7 +28,7 @@ ROWS, COLS = RATATUI_PTY["ROWS"], RATATUI_PTY["COLS"]
 
 
 class Session:
-    def __init__(self, binary, home, fixture_root, path_dirs=()):
+    def __init__(self, binary, home, fixture_root, path_dirs=(), *, size=(ROWS, COLS)):
         self.screen = Screen()
         self.transcript = bytearray()
         self.shell, self.fd = pty.fork()
@@ -40,7 +40,7 @@ class Session:
             )
             os.execl("/bin/sh", "sh", "-i")
         try:
-            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
             self.expect(r"lfd-smoke> ", terminal=True)
             self.original_settings = termios.tcgetattr(self.fd)
             self.send((shlex.quote(binary) + "; printf 'lfd-exit:%s\\n' \"$?\"\n").encode())
@@ -133,8 +133,8 @@ class IsolatedTests(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
 
-    def start(self, *path_dirs):
-        session = Session(BINARY, self.home, self.root, path_dirs)
+    def start(self, *path_dirs, size=(ROWS, COLS)):
+        session = Session(BINARY, self.home, self.root, path_dirs, size=size)
         self.addCleanup(session.close)
         return session
 
@@ -163,6 +163,43 @@ def make_container(home, bundle_id, *, root="Containers"):
     return container
 
 
+class LayoutTests(IsolatedTests):
+    def test_narrow_results_stack_matches_above_scrollable_evidence(self):
+        bundle_id = "org.lfd.compact"
+        bundle = make_app(self.root / "Applications", "Editor.app", "Editor", bundle_id)
+
+        session = self.start(size=(24, 64))
+        session.expect("Find an application")
+        session.expect("Esc Quit")
+        session.search("Editor")
+        session.expect(r"Results  /  Editor")
+        session.expect(r"Matches[^\n]*\n[\s\S]*?Editor\.app[\s\S]*?Evidence")
+        session.expect(re.escape(str(bundle)))
+        session.expect("PgUp/PgDn Evidence")
+        session.send(b"\x1b[6~")
+        session.expect(f"CFBundleIdentifier: {bundle_id}")
+        session.quit()
+
+    def test_narrow_cleanup_preview_keeps_path_risk_and_cancel_visible(self):
+        bundle_id = "org.lfd.compact"
+        container = make_container(self.home, bundle_id)
+
+        session = self.start(size=(24, 64))
+        session.search(bundle_id)
+        session.expect("Space toggle")
+        session.send(b" \r")
+        session.expect(r"\[ Cancel \]")
+        path = str(container)
+        session.expect(re.escape(path[:58]) + r" +│\n +│ " + re.escape(path[58:]))
+        session.expect("Includes all descendants")
+        session.expect("Risk: may contain retained user data")
+        session.expect("Move to Trash")
+        session.send(b"\r")
+        session.expect("Leftover candidates")
+        session.quit()
+        self.assertTrue(container.is_dir())
+
+
 class ContainerTests(IsolatedTests):
     def test_moves_an_exact_metadata_matched_container_without_registration(self):
         bundle_id = "org.lfd.container"
@@ -174,7 +211,7 @@ class ContainerTests(IsolatedTests):
         session.search(bundle_id)
         session.expect(re.escape(str(container)))
         session.expect("Container metadata matches the directory Bundle ID")
-        session.expect("Space to select")
+        session.expect("Eligible for preview")
         session.send(b" \r")
         session.expect("Cleanup preview")
         session.expect("Includes all descendants")
@@ -349,7 +386,7 @@ class ContainerTests(IsolatedTests):
         trash.mkdir(mode=0o700)
         session = self.start()
         session.search(bundle_id)
-        session.expect("Space to select")
+        session.expect("Eligible for preview")
         session.send(b" \r")
         session.expect("Cleanup preview")
         make_app(self.root / "Applications", "Live.app", "Live", bundle_id)
@@ -370,7 +407,7 @@ class ContainerTests(IsolatedTests):
         session.search(bundle_id)
         session.expect("Registered .pkg receipt")
         session.send(b"\x1b[B")
-        session.expect("Space to select")
+        session.expect("Eligible for preview")
         session.send(b" \r")
         session.expect("Cleanup preview")
 
@@ -512,7 +549,7 @@ class ContainerTests(IsolatedTests):
                 metadata = container / CONTAINER_METADATA
                 session = self.start()
                 session.search(bundle_id)
-                session.expect("Space to select")
+                session.expect("Eligible for preview")
                 session.send(b" \r")
                 session.expect("Cleanup preview")
                 if change == "content":
@@ -774,7 +811,7 @@ class FixtureTests(IsolatedTests):
         session.search(bundle_id)
         session.expect("Leftover candidates")
         session.expect("Uncheckable locations: 1")
-        session.expect("Space to select")
+        session.expect("Eligible for preview")
         session.expect("Selected: 0")
         session.send(b" ")
         session.expect("Selected: 1")
@@ -1007,12 +1044,13 @@ class FixtureTests(IsolatedTests):
         session.expect(re.escape(str(self.home / ".config/opencode/cli.json")))
         session.expect("Shared reference: matched scope-tool in file contents")
         session.expect("View only: a reference does not establish ownership")
+        session.expect("PgUp/PgDn Evidence")
         self.assertNotIn("EXAMPLE-SETTING", session.screen.text())
         self.assertNotIn("Filename match", session.screen.text())
         for unexpected in ("other.json", "another-tool", ".zsh_history"):
             self.assertNotIn(unexpected, session.screen.text())
-        self.assertNotRegex(session.screen.text(), r"scope-tool +│")
-        self.assertEqual(len(re.findall(r"(?m)^│[ >]*cli\.json +│", session.screen.text())), 1)
+        self.assertNotRegex(session.screen.text(), r"(?m)^ ?│[ ›>]*scope-tool +│")
+        self.assertEqual(len(re.findall(r"(?m)^ ?│[ ›>]*cli\.json +│", session.screen.text())), 1)
         session.send(b"\x1b[B")
         session.expect(re.escape(str(self.home / ".config/opencode/tui.jsonc")))
         session.quit()
@@ -1846,5 +1884,5 @@ class DefaultBuildTests(IsolatedTests):
 
 if __name__ == "__main__":
     BINARY = os.path.abspath(sys.argv[1])
-    tests = sys.argv[2:] or ["FixtureTests", "CommandTests", "TrashTests", "ContainerTests"]
+    tests = sys.argv[2:] or ["FixtureTests", "CommandTests", "TrashTests", "ContainerTests", "LayoutTests"]
     unittest.main(argv=[sys.argv[0], *tests], verbosity=2)

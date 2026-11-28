@@ -12,7 +12,7 @@ Enter an application name, exact Bundle ID, command name, exact Homebrew package
 
 If a container directory exactly matches the queried Bundle ID, it can also appear when several identities match. If the chosen identity has no matching application metadata, the container appears as a separate, view-only query match.
 
-Use `↑`/`↓` to browse the results on the left and read the full path, match evidence, type, and risk on the right. `PgUp`/`PgDn` scroll the evidence. Press `i` if locations could not be checked to inspect their paths and errors separately. Press `q` or `Esc` to quit from results; press `Esc` to quit from the search prompt.
+Use `↑`/`↓` to browse the results. The evidence pane shows the focused item's full path, match evidence, type, and risk. It appears beside the list in wide terminals and below it in narrow terminals. `PgUp`/`PgDn` scroll the evidence. Press `i` if locations could not be checked to inspect their paths and errors separately. Press `q` or `Esc` to quit from results; press `Esc` to quit from the search prompt.
 
 - **Related items**: a matching main program was found in the checked locations.
 - **Leftover candidates**: no matching main program was found in the checked locations. This does not prove that the application was uninstalled or that its files are safe to remove.

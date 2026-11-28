@@ -2,9 +2,13 @@ use std::{collections::BTreeSet, path::Path};
 
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
-    style::{Modifier, Style},
-    widgets::{Block, List, ListItem, ListState, Paragraph, Wrap},
+    layout::{Constraint, Flex, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span, Text},
+    widgets::{
+        Block, BorderType, Borders, HighlightSpacing, List, ListItem, ListState, Padding,
+        Paragraph, Wrap,
+    },
 };
 
 use crate::{
@@ -15,49 +19,121 @@ use crate::{
     },
 };
 
+const ACCENT: Style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+const STRONG: Style = Style::new().add_modifier(Modifier::BOLD);
+const FOCUS: Style = STRONG
+    .add_modifier(Modifier::REVERSED)
+    .remove_modifier(Modifier::DIM);
+const MUTED: Style = Style::new().add_modifier(Modifier::DIM);
+const WARNING: Style = STRONG.fg(Color::Yellow);
+const DANGER: Style = STRONG.fg(Color::Red);
+
 pub fn draw_search(frame: &mut Frame, input: &str, error: &str) {
-    let input = visible(input);
-    let text = format!(
-        "Application name or Bundle ID, command name, Homebrew package name, or .pkg package ID:\n> {input}\n\n{error}\n\nEnter search / Esc quit"
+    let body = screen(frame, "Search", "", &[("Enter", "Search"), ("Esc", "Quit")]);
+    let [card] = Layout::horizontal([Constraint::Max(76)])
+        .flex(Flex::Center)
+        .areas(body);
+    let [card] = Layout::vertical([Constraint::Max(11)])
+        .flex(Flex::Center)
+        .areas(card);
+    let block = section("Find an application");
+    let inner = block.inner(card);
+    frame.render_widget(block, card);
+    let [help, field, hint] = Layout::vertical([
+        Constraint::Length(if inner.width < 42 { 3 } else { 2 }),
+        Constraint::Length(3),
+        Constraint::Min(0),
+    ])
+    .areas(inner);
+    frame.render_widget(
+        Paragraph::new(
+            "Application name or Bundle ID, command name, Homebrew package, or .pkg package ID.",
+        )
+        .wrap(Wrap { trim: true }),
+        help,
     );
-    frame.render_widget(panel(text, " lfd · read-only inspection ", 0), frame.area());
+
+    let field_block = section("Query").border_style(ACCENT);
+    let field_width = usize::from(field_block.inner(field).width);
+    let line = Line::from(vec![Span::raw(visible(input)), Span::styled(" ", FOCUS)]);
+    let offset = line
+        .width()
+        .saturating_sub(field_width)
+        .min(u16::MAX.into()) as u16;
+    frame.render_widget(
+        Paragraph::new(line).scroll((0, offset)).block(field_block),
+        field,
+    );
+    let message = if error.is_empty() {
+        Line::from("Search checks local locations and leaves your files untouched.")
+    } else {
+        Line::styled(error, DANGER)
+    };
+    frame.render_widget(Paragraph::new(message).wrap(Wrap { trim: true }), hint);
 }
 
 pub fn draw_choices(
     frame: &mut Frame,
+    query: &str,
     identities: &[Identity],
     selection: &mut ListState,
     scroll: u16,
 ) {
-    let [main, footer] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).areas(frame.area());
-    let [left, right] = columns(main, 60);
+    let body = screen(
+        frame,
+        "Choose one application",
+        query,
+        &[
+            ("↑/↓", "Browse"),
+            ("PgUp/PgDn", "Details"),
+            ("Enter", "Choose"),
+            ("q / Esc", "Quit"),
+        ],
+    );
+    let [hint, main] = Layout::vertical([
+        Constraint::Length(if body.width < 64 { 2 } else { 1 }),
+        Constraint::Min(0),
+    ])
+    .areas(body);
+    frame.render_widget(
+        Paragraph::new("Name-only artifacts are not assigned to a selected identity.")
+            .wrap(Wrap { trim: true }),
+        hint,
+    );
+    let [left, right] = browser(main, 55);
     let rows = identities.iter().map(|identity| {
-        ListItem::new(format!(
-            "{}\n{}\n",
-            identity_label(identity),
-            display_path(identity.path()),
-        ))
+        ListItem::new(Text::from(vec![
+            Line::styled(identity_label(identity), STRONG),
+            Line::from(display_path(identity.path())),
+        ]))
     });
-    frame.render_stateful_widget(list(rows, " Choose one application "), left, selection);
+    frame.render_stateful_widget(
+        list(rows, format!("Matches · {}", identities.len())),
+        left,
+        selection,
+    );
     if let Some(identity) = selection.selected().and_then(|index| identities.get(index)) {
-        let mut details = format!(
-            "{}\n\n{}",
-            identity_label(identity),
-            display_path(identity.path())
-        );
-        if let Identity::Homebrew(package) = identity {
-            if let Some(app) = package.single_application() {
-                details.push_str(&format!(
-                    "\n\nBundle ID: {}\n{}",
-                    visible(app.identifier().unwrap_or("unavailable")),
-                    display_path(&app.path)
-                ));
-            }
+        let mut details = vec![
+            Line::styled(identity_label(identity), STRONG),
+            Line::from(display_path(identity.path())),
+        ];
+        if let Identity::Homebrew(package) = identity
+            && let Some(app) = package.single_application()
+        {
+            details.extend([
+                Line::default(),
+                Line::styled(
+                    format!(
+                        "Bundle ID: {}",
+                        visible(app.identifier().unwrap_or("unavailable"))
+                    ),
+                    STRONG,
+                ),
+                Line::from(display_path(&app.path)),
+            ]);
         }
-        frame.render_widget(panel(details, " Installation ", scroll), right);
+        frame.render_widget(panel(details, "Installation", scroll), right);
     }
-    frame.render_widget(Paragraph::new("↑/↓ browse · PgUp/PgDn details · Enter choose · q / Esc quit\nName-only artifacts are not assigned to a selected identity."), footer);
 }
 
 fn identity_label(identity: &Identity) -> String {
@@ -91,135 +167,241 @@ fn identity_label(identity: &Identity) -> String {
 
 pub fn draw_report(
     frame: &mut Frame,
+    query: &str,
     report: &Report,
     selection: &mut ListState,
     marked: &BTreeSet<usize>,
     empty_preview: bool,
     scroll: u16,
 ) {
-    let selection_status = match report
-        .container_program
-        .or_else(|| cfg!(feature = "test-fixtures").then_some(report.selection_program))
-    {
-        Some(MainProgram::Incomplete) => {
-            "Selection disabled: required main program checks incomplete.\n"
-        }
-        _ => "",
-    };
-    let selection_line = if empty_preview {
-        "Nothing selected for preview."
-    } else {
-        "Space toggle · Enter preview"
-    };
-    let [header, main, footer] = Layout::vertical([
-        Constraint::Length(3),
-        Constraint::Min(1),
-        Constraint::Length(if selection_status.is_empty() { 2 } else { 3 }),
-    ])
-    .areas(frame.area());
-    let [left, right] = columns(main, 32);
-    let (status, title) = match report.main_program {
+    let mut keys = vec![("↑/↓", "Browse"), ("PgUp/PgDn", "Evidence")];
+    if !report.issues.is_empty() {
+        keys.push(("i", "Check issues"));
+    }
+    keys.push(("q / Esc", "Quit"));
+    let body = screen(frame, "Results", query, &keys);
+    let (title, status, tone) = match report.main_program {
         MainProgram::Found => (
+            "Related items",
             "Main program found in the checked locations.",
-            " Related items ",
+            ACCENT,
         ),
         MainProgram::NotFound => (
-            "Main program not found in the checked locations.\nThis does not prove uninstallation.",
-            " Leftover candidates ",
+            "Leftover candidates",
+            "Main program not found in the checked locations.
+This does not prove uninstallation.",
+            WARNING,
         ),
-        MainProgram::Incomplete => ("Main program check incomplete.", " Possible matches "),
+        MainProgram::Incomplete => (
+            "Possible matches",
+            "Main program check incomplete.",
+            WARNING,
+        ),
     };
-    let mut text = String::from(status);
+    let mut summary = vec![Line::from(vec![
+        Span::styled(title, tone),
+        Span::raw(format!(
+            "  ·  {} {}",
+            report.items.len(),
+            if report.items.len() == 1 {
+                "item"
+            } else {
+                "items"
+            }
+        )),
+    ])];
+    summary.extend(status.lines().map(Line::from));
     if !report.issues.is_empty() {
-        text.push_str(&format!(
-            "\nUncheckable locations: {} (i to inspect)",
-            report.issues.len()
+        summary.push(Line::styled(
+            format!("Uncheckable locations: {}", report.issues.len()),
+            WARNING,
         ));
     }
-    frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), header);
+    let selection_disabled = matches!(
+        report
+            .container_program
+            .or_else(|| cfg!(feature = "test-fixtures").then_some(report.selection_program)),
+        Some(MainProgram::Incomplete)
+    );
+    let focused = selection
+        .selected()
+        .and_then(|index| report.items.get(index));
+    let mut selection_line = vec![Span::styled(format!("Selected: {}", marked.len()), STRONG)];
+    if empty_preview {
+        selection_line.push(Span::raw(" · Nothing selected for preview."));
+    } else {
+        if focused.is_some_and(|item| item.selection_blocker(report).is_none()) {
+            selection_line.extend([
+                Span::raw(" · "),
+                Span::styled("Space", ACCENT),
+                Span::raw(" toggle"),
+            ]);
+        }
+        if !marked.is_empty() {
+            selection_line.extend([
+                Span::raw(" · "),
+                Span::styled("Enter", ACCENT),
+                Span::raw(" preview"),
+            ]);
+        }
+    }
+    let selected_height = if selection_disabled {
+        if body.width < 66 { 3 } else { 2 }
+    } else if empty_preview && body.width < 45 {
+        2
+    } else {
+        1
+    };
+    let [header, main, footer] = Layout::vertical([
+        Constraint::Length(summary.len() as u16 + u16::from(body.width < 52)),
+        Constraint::Min(0),
+        Constraint::Length(selected_height),
+    ])
+    .areas(body);
+    frame.render_widget(Paragraph::new(summary).wrap(Wrap { trim: true }), header);
+    let [left, right] = browser(main, 29);
     let rows = report.items.iter().enumerate().map(|(index, item)| {
         let name = visible(&item.path.file_name().unwrap_or_default().to_string_lossy());
-        if item.selection_blocker(report).is_some() {
-            name
+        let (checkbox, indent) = if item.selection_blocker(report).is_some() {
+            ("", "")
         } else if marked.contains(&index) {
-            format!("[x] {name}")
+            ("[x] ", "    ")
         } else {
-            format!("[ ] {name}")
-        }
+            ("[ ] ", "    ")
+        };
+        ListItem::new(Text::from(vec![
+            Line::from(format!("{checkbox}{name}")),
+            Line::styled(format!("{indent}{}", kind_name(item.kind)), MUTED),
+        ]))
     });
-    frame.render_stateful_widget(list(rows, title), left, selection);
-    let text = selection
-        .selected()
-        .and_then(|index| report.items.get(index))
-        .map_or_else(
-            || "No matching items.".into(),
-            |item| evidence(item, report),
-        );
-    frame.render_widget(panel(text, " Evidence ", scroll), right);
-    frame.render_widget(
-        Paragraph::new(format!(
-            "{selection_status}Selected: {} · {selection_line}\n↑/↓ browse · PgUp/PgDn evidence · q / Esc quit",
-            marked.len()
-        )),
-        footer,
-    );
+    if let Some(item) = focused {
+        frame.render_stateful_widget(list(rows, "Matches"), left, selection);
+        frame.render_widget(panel(evidence(item, report), "Evidence", scroll), right);
+    } else {
+        frame.render_widget(panel("No matching items.", "Matches", 0), main);
+    }
+
+    let mut controls = vec![Line::from(selection_line)];
+    if selection_disabled {
+        controls.push(Line::styled(
+            "Selection disabled: required main program checks incomplete.",
+            WARNING,
+        ));
+    }
+    frame.render_widget(Paragraph::new(controls).wrap(Wrap { trim: true }), footer);
 }
 
 pub fn draw_preview(frame: &mut Frame, items: &[&Item], move_to_trash: bool, scroll: u16) {
-    let [body, footer] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).areas(frame.area());
-    let mut text = String::from("Only these paths will be moved if you confirm Move to Trash.\n\n");
+    let body = screen(
+        frame,
+        "Cleanup preview",
+        "",
+        &[
+            ("←/→", "Choose"),
+            ("Enter", "Confirm"),
+            ("Esc", "Return"),
+            ("PgUp/PgDn", "Scroll"),
+        ],
+    );
+    let [details, actions] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(2)]).areas(body);
+    let mut lines = vec![
+        Line::styled(
+            "Only these paths will be moved if you confirm Move to Trash.",
+            WARNING,
+        ),
+        Line::default(),
+    ];
     for item in items {
-        text.push_str(&display_path(&item.path));
-        text.push('\n');
+        lines.push(Line::styled(display_path(&item.path), STRONG));
         if item.file_type.is_dir() {
-            text.push_str("Includes all descendants.\n");
+            lines.push(Line::from("Includes all descendants."));
         }
-        text.push_str(&format!("Risk: {}.\n\n", item.kind.risk()));
+        lines.push(Line::from(format!("Risk: {}.", item.kind.risk())));
+        lines.push(Line::default());
     }
-    frame.render_widget(panel(text, " Cleanup preview ", scroll), body);
-    let choices = if move_to_trash {
-        "Cancel     [ Move to Trash ]"
+    frame.render_widget(
+        panel(lines, format!("Paths to move · {}", items.len()), scroll),
+        details,
+    );
+    let [cancel, trash] = if move_to_trash {
+        [
+            Span::raw("  Cancel  "),
+            Span::styled("[ Move to Trash ]", DANGER.add_modifier(Modifier::REVERSED)),
+        ]
     } else {
-        "[ Cancel ]     Move to Trash"
+        [
+            Span::styled("[ Cancel ]", FOCUS),
+            Span::styled("  Move to Trash  ", DANGER),
+        ]
     };
     frame.render_widget(
-        Paragraph::new(format!(
-            "{choices}\n←/→ choose · Enter confirm · Esc return · PgUp/PgDn scroll"
-        )),
-        footer,
+        Paragraph::new(Line::from(vec![cancel, Span::raw("   "), trash])).right_aligned(),
+        actions,
     );
 }
 
 pub fn draw_outcomes(frame: &mut Frame, outcomes: &[Outcome], scroll: u16) {
-    let [body, footer] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
-    let mut text = String::new();
+    let body = screen(
+        frame,
+        "Cleanup results",
+        "",
+        &[("PgUp/PgDn", "Scroll"), ("q / Esc", "Quit")],
+    );
+    let mut lines = Vec::new();
     for outcome in outcomes {
         let status = match &outcome.result {
-            MoveResult::Moved => "Moved to Trash".into(),
-            MoveResult::Skipped(reason) => format!("Skipped: {}", visible(reason)),
-            MoveResult::Failed(reason) => format!("Failed: {}", visible(reason)),
+            MoveResult::Moved => Line::styled("Moved to Trash", ACCENT),
+            MoveResult::Skipped(reason) => {
+                Line::styled(format!("Skipped: {}", visible(reason)), WARNING)
+            }
+            MoveResult::Failed(reason) => {
+                Line::styled(format!("Failed: {}", visible(reason)), DANGER)
+            }
         };
-        text.push_str(&format!("{status}\n{}\n\n", display_path(&outcome.path)));
+        lines.extend([
+            status,
+            Line::from(display_path(&outcome.path)),
+            Line::default(),
+        ]);
     }
-    frame.render_widget(panel(text, " Cleanup results ", scroll), body);
-    frame.render_widget(Paragraph::new("PgUp/PgDn scroll · q / Esc quit"), footer);
+    frame.render_widget(
+        panel(
+            lines,
+            format!("Paths reviewed · {}", outcomes.len()),
+            scroll,
+        ),
+        body,
+    );
 }
 
 pub fn draw_issues(
     frame: &mut Frame,
+    query: &str,
     issues: &[CheckIssue],
     selection: &mut ListState,
     scroll: u16,
 ) {
-    let [main, footer] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
-    let [left, right] = columns(main, 32);
+    let body = screen(
+        frame,
+        "Uncheckable locations",
+        query,
+        &[
+            ("↑/↓", "Browse"),
+            ("PgUp/PgDn", "Details"),
+            ("i", "Results"),
+            ("q / Esc", "Quit"),
+        ],
+    );
+    let [left, right] = browser(body, 29);
     let rows = issues
         .iter()
         .map(|issue| visible(&issue.path.file_name().unwrap_or_default().to_string_lossy()));
-    frame.render_stateful_widget(list(rows, " Uncheckable locations "), left, selection);
+    frame.render_stateful_widget(
+        list(rows, format!("Locations · {}", issues.len())),
+        left,
+        selection,
+    );
     if let Some(issue) = selection.selected().and_then(|index| issues.get(index)) {
         let source = match issue.source {
             CheckSource::Applications => "Application directory",
@@ -236,43 +418,114 @@ pub fn draw_issues(
         } else {
             issue.error.to_string()
         };
-        let text = format!(
-            "{}\n\n{source}\n{}",
-            display_path(&issue.path),
-            visible(&reason)
-        );
-        frame.render_widget(panel(text, " Could not check ", scroll), right);
+        let lines = vec![
+            Line::styled(display_path(&issue.path), STRONG),
+            Line::default(),
+            Line::styled(source, STRONG),
+            Line::from(visible(&reason)),
+        ];
+        frame.render_widget(panel(lines, "Could not check", scroll), right);
+    }
+}
+
+fn screen(frame: &mut Frame, title: &str, query: &str, keys: &[(&str, &str)]) -> Rect {
+    let area = frame.area();
+    let shortcuts = Line::from(
+        keys.iter()
+            .enumerate()
+            .flat_map(|(index, &(key, action))| {
+                [
+                    Span::raw(if index == 0 { "" } else { "   " }),
+                    Span::styled(key, ACCENT),
+                    Span::raw(" "),
+                    Span::raw(action),
+                ]
+            })
+            .collect::<Vec<_>>(),
+    );
+    let footer_height = if shortcuts.width() + 2 <= usize::from(area.width) {
+        2
+    } else {
+        3
+    };
+    let [header, body, footer] = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Min(0),
+        Constraint::Length(footer_height),
+    ])
+    .horizontal_margin(1)
+    .areas(area);
+    let mut heading = vec![
+        Span::styled(" lfd ", FOCUS),
+        Span::raw("  "),
+        Span::styled(title, STRONG),
+    ];
+    if !query.is_empty() {
+        heading.extend([Span::raw("  /  "), Span::raw(visible(query))]);
     }
     frame.render_widget(
-        Paragraph::new("↑/↓ browse · PgUp/PgDn details · i results · q / Esc quit"),
+        Paragraph::new(Line::from(heading)).block(
+            Block::new()
+                .borders(Borders::BOTTOM)
+                .border_style(Style::new().fg(Color::DarkGray)),
+        ),
+        header,
+    );
+    frame.render_widget(
+        Paragraph::new(shortcuts).wrap(Wrap { trim: true }).block(
+            Block::new()
+                .borders(Borders::TOP)
+                .border_style(Style::new().fg(Color::DarkGray)),
+        ),
         footer,
     );
+    body
 }
 
-fn columns(area: Rect, left: u16) -> [Rect; 2] {
-    Layout::horizontal([
-        Constraint::Percentage(left),
-        Constraint::Percentage(100 - left),
-    ])
-    .areas(area)
+fn browser(area: Rect, list_width: u16) -> [Rect; 2] {
+    if area.width < 86 {
+        let list_rows = (area.height / 3).max(if area.height >= 14 { 6 } else { 4 });
+        Layout::vertical([Constraint::Length(list_rows), Constraint::Min(0)]).areas(area)
+    } else {
+        Layout::horizontal([Constraint::Percentage(list_width), Constraint::Min(0)])
+            .spacing(1)
+            .areas(area)
+    }
 }
 
-fn list<'a>(rows: impl IntoIterator<Item = impl Into<ListItem<'a>>>, title: &'a str) -> List<'a> {
+fn section<'a>(title: impl std::fmt::Display) -> Block<'a> {
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(Color::DarkGray))
+        .title(format!(" {title} "))
+        .title_style(STRONG)
+        .padding(Padding::horizontal(1))
+}
+
+fn list<'a>(
+    rows: impl IntoIterator<Item = impl Into<ListItem<'a>>>,
+    title: impl std::fmt::Display,
+) -> List<'a> {
     List::new(rows)
-        .block(Block::bordered().title(title))
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED))
-        .highlight_symbol("> ")
+        .block(section(title))
+        .highlight_style(FOCUS)
+        .highlight_symbol("› ")
+        .highlight_spacing(HighlightSpacing::Always)
 }
 
-fn panel(text: String, title: &str, scroll: u16) -> Paragraph<'_> {
+fn panel<'a>(
+    text: impl Into<Text<'a>>,
+    title: impl std::fmt::Display,
+    scroll: u16,
+) -> Paragraph<'a> {
     Paragraph::new(text)
         .wrap(Wrap { trim: false })
-        .block(Block::bordered().title(title))
+        .block(section(title))
         .scroll((scroll, 0))
 }
 
-fn evidence(item: &Item, report: &Report) -> String {
-    let kind = match item.kind {
+fn kind_name(kind: ArtifactKind) -> &'static str {
+    match kind {
         ArtifactKind::ApplicationBundle => "Application bundle",
         ArtifactKind::StandaloneCommand => "Executable command",
         ArtifactKind::HomebrewRecord => "Homebrew record",
@@ -286,17 +539,33 @@ fn evidence(item: &Item, report: &Report) -> String {
         ArtifactKind::TemporaryData => "Temporary data",
         ArtifactKind::SharedConfiguration => "Shared configuration",
         ArtifactKind::ExtensionSource => "Extension source",
-    };
-    let risk = item.kind.risk();
-    let mut text = format!(
-        "{}\n\nType: {kind}\nRisk: {risk}\n\n",
-        display_path(&item.path)
-    );
-    if let Some(reason) = item.selection_blocker(report) {
-        text.push_str(&format!("View only: {reason}.\n\n"));
-    } else {
-        text.push_str("Eligible for preview (Space to select or deselect).\n\n");
     }
+}
+
+fn evidence(item: &Item, report: &Report) -> Text<'static> {
+    let mut lines = vec![
+        Line::styled(display_path(&item.path), STRONG),
+        Line::default(),
+        Line::from(vec![
+            Span::styled("Type: ", STRONG),
+            Span::raw(kind_name(item.kind)),
+        ]),
+        Line::from(vec![
+            Span::styled("Risk: ", STRONG),
+            Span::raw(item.kind.risk()),
+        ]),
+        Line::default(),
+    ];
+    lines.push(if let Some(reason) = item.selection_blocker(report) {
+        Line::from(vec![
+            Span::styled("View only: ", STRONG),
+            Span::raw(format!("{reason}.")),
+        ])
+    } else {
+        Line::styled("Eligible for preview.", ACCENT)
+    });
+    lines.push(Line::default());
+    let mut text = String::new();
     if item.file_type.is_symlink() {
         text.push_str("Symbolic link: target not inspected.\n");
     }
@@ -415,7 +684,8 @@ fn evidence(item: &Item, report: &Report) -> String {
             visible(matched_term)
         )),
     }
-    text
+    lines.extend(text.lines().map(|line| Line::from(line.to_owned())));
+    Text::from(lines)
 }
 
 fn display_path(path: &Path) -> String {
