@@ -1,3 +1,5 @@
+use crate::i18n::diagnostic;
+
 use std::{
     fs::{FileType, OpenOptions},
     io::{self, Read},
@@ -106,7 +108,10 @@ fn contains_term(contents: &str, term: &str, identifier: bool) -> bool {
 fn read_reference(path: &Path) -> io::Result<(String, FileType)> {
     const MAX_REFERENCE_SIZE: u64 = 1024 * 1024;
     if !check_path(path)?.is_file() {
-        return Err(io::Error::other("reference source is not a regular file"));
+        return Err(diagnostic!(
+            "reference source is not a regular file",
+            "引用来源不是普通文件"
+        ));
     }
     let file = OpenOptions::new()
         .read(true)
@@ -114,16 +119,25 @@ fn read_reference(path: &Path) -> io::Result<(String, FileType)> {
         .open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
-        return Err(io::Error::other("reference source is not a regular file"));
+        return Err(diagnostic!(
+            "reference source is not a regular file",
+            "引用来源不是普通文件"
+        ));
     }
     if metadata.len() > MAX_REFERENCE_SIZE {
-        return Err(io::Error::other("reference source exceeds 1 MiB"));
+        return Err(diagnostic!(
+            "reference source exceeds 1 MiB",
+            "引用来源超过 1 MiB"
+        ));
     }
     let mut contents = String::new();
     file.take(MAX_REFERENCE_SIZE + 1)
         .read_to_string(&mut contents)?;
     if contents.len() as u64 > MAX_REFERENCE_SIZE {
-        return Err(io::Error::other("reference source exceeds 1 MiB"));
+        return Err(diagnostic!(
+            "reference source exceeds 1 MiB",
+            "引用来源超过 1 MiB"
+        ));
     }
     Ok((contents, metadata.file_type()))
 }

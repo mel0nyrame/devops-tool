@@ -62,9 +62,12 @@ class Screen:
                 i = sequence.end()
                 continue
             if self.active and ch.isprintable() and not unicodedata.combining(ch):
+                width = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
                 if 0 <= self.row < ROWS and 0 <= self.col < COLS:
                     self.cells[self.row][self.col] = ch
-                self.col += 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+                    if width == 2 and self.col + 1 < COLS:
+                        self.cells[self.row][self.col + 1] = ""
+                self.col += width
             i += 1
 
     def text(self):

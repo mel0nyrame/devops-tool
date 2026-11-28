@@ -1,3 +1,5 @@
+use crate::i18n::{Diagnostic, diagnostic};
+
 use std::{
     ffi::{CStr, CString, OsStr},
     fs::{File, Metadata, OpenOptions},
@@ -86,13 +88,16 @@ impl Snapshot {
         account: Account,
     ) -> io::Result<Identity> {
         if self.relative.parent() != Some(Path::new(CONTAINERS)) {
-            return Err(io::Error::other("not a standard application container"));
+            return Err(diagnostic!(
+                "not a standard application container",
+                "不是标准应用容器"
+            ));
         }
         let identifier = name.to_str().map_err(io::Error::other)?;
         let container = open_entry(parent, name, libc::O_DIRECTORY)?;
         let container_metadata = account.check_directory(&container)?;
         if self.item != Identity::of(&container_metadata) {
-            return Err(io::Error::other("container identity changed"));
+            return Err(diagnostic!("container identity changed", "容器身份已变化"));
         }
         let evidence = CString::new(CONTAINER_METADATA).expect("constant metadata filename");
         let file = open_entry(&container, &evidence, 0)?;
@@ -103,20 +108,25 @@ impl Snapshot {
             || metadata.nlink() != 1
             || metadata.dev() != container_metadata.dev()
         {
-            return Err(io::Error::other(
+            return Err(diagnostic!(
                 "container metadata is not a verified user-owned regular file",
+                "容器元数据不是归当前用户所有且已核实的普通文件"
             ));
         }
         const MAX_SIZE: u64 = 4 * 1024 * 1024;
         let mut bytes = Vec::new();
         file.take(MAX_SIZE + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_SIZE {
-            return Err(io::Error::other("container metadata exceeds 4 MiB"));
+            return Err(diagnostic!(
+                "container metadata exceeds 4 MiB",
+                "容器元数据超过 4 MiB"
+            ));
         }
         let dictionary = plist::parse_dictionary(&bytes)?;
         if plist::string(&dictionary, "MCMMetadataIdentifier").as_deref() != Some(identifier) {
-            return Err(io::Error::other(
+            return Err(diagnostic!(
                 "metadata Bundle ID does not match the container directory",
+                "元数据中的 Bundle ID 与容器目录名不匹配"
             ));
         }
         Ok(Identity::of(&metadata))
@@ -126,7 +136,7 @@ impl Snapshot {
         let metadata = entry_metadata(parent, name)?;
         let kind = metadata.st_mode & libc::S_IFMT;
         if kind == libc::S_IFLNK {
-            return Err(io::Error::other("symbolic link not followed"));
+            return Err(diagnostic!("symbolic link not followed", "未跟随符号链接"));
         }
         let identity = Identity {
             device: metadata.st_dev as u64,
@@ -135,11 +145,15 @@ impl Snapshot {
             kind: u32::from(kind),
         };
         if !matches!(kind, libc::S_IFREG | libc::S_IFDIR) || self.item != identity {
-            return Err(io::Error::other("object identity or type changed"));
+            return Err(diagnostic!(
+                "object identity or type changed",
+                "对象身份或类型已变化"
+            ));
         }
         if metadata.st_uid != account.uid || identity.device != parent.metadata()?.dev() {
-            return Err(io::Error::other(
+            return Err(diagnostic!(
                 "object is outside the current user's cleanup scope",
+                "对象超出当前用户的清理范围"
             ));
         }
         Ok(())
@@ -148,14 +162,20 @@ impl Snapshot {
     fn recheck(&self, home: &File, account: Account) -> io::Result<(File, CString)> {
         let (parent, directories) = open_parent(home, &self.relative, account)?;
         if self.directories != directories {
-            return Err(io::Error::other("cleanup directory identity changed"));
+            return Err(diagnostic!(
+                "cleanup directory identity changed",
+                "清理目录的身份已变化"
+            ));
         }
         let name = file_name(&self.relative)?;
         self.check_item(&parent, &name, account)?;
         if let Some(expected) = &self.container_metadata
             && self.read_container_metadata(&parent, &name, account)? != *expected
         {
-            return Err(io::Error::other("container metadata identity changed"));
+            return Err(diagnostic!(
+                "container metadata identity changed",
+                "容器元数据的身份已变化"
+            ));
         }
         Ok((parent, name))
     }
@@ -178,8 +198,9 @@ impl Account {
             )
         };
         if uid == 0 || uid != euid || gid != egid {
-            return Err(io::Error::other(
+            return Err(diagnostic!(
                 "cleanup requires an unprivileged current user",
+                "清理要求以无特权的当前用户运行"
             ));
         }
         Ok(Self { uid })
@@ -188,8 +209,9 @@ impl Account {
     fn check_directory(self, directory: &File) -> io::Result<Metadata> {
         let metadata = directory.metadata()?;
         if metadata.uid() != self.uid || metadata.mode() & 0o022 != 0 {
-            return Err(io::Error::other(
+            return Err(diagnostic!(
                 "cleanup directory is not controlled by the current user",
+                "清理目录不受当前用户控制"
             ));
         }
         Ok(metadata)
@@ -213,11 +235,14 @@ fn open_parent(
     let mut directory = None;
     for component in relative
         .parent()
-        .ok_or_else(|| io::Error::other("missing cleanup parent"))?
+        .ok_or_else(|| diagnostic!("missing cleanup parent", "缺少清理路径的父目录"))?
         .components()
     {
         let Component::Normal(name) = component else {
-            return Err(io::Error::other("invalid cleanup path component"));
+            return Err(diagnostic!(
+                "invalid cleanup path component",
+                "清理路径包含无效的组成部分"
+            ));
         };
         let child = open_entry(
             directory.as_ref().unwrap_or(home),
@@ -226,20 +251,27 @@ fn open_parent(
         )?;
         let metadata = account.check_directory(&child)?;
         if metadata.dev() != home_metadata.dev() {
-            return Err(io::Error::other("cleanup directory is on another volume"));
+            return Err(diagnostic!(
+                "cleanup directory is on another volume",
+                "清理目录位于其他卷"
+            ));
         }
         identities.push(Identity::of(&metadata));
         directory = Some(child);
     }
-    let parent =
-        directory.ok_or_else(|| io::Error::other("missing cleanup directory below home"))?;
+    let parent = directory.ok_or_else(|| {
+        diagnostic!(
+            "missing cleanup directory below home",
+            "主目录下缺少清理目录"
+        )
+    })?;
     Ok((parent, identities))
 }
 
 fn file_name(path: &Path) -> io::Result<CString> {
     entry_name(
         path.file_name()
-            .ok_or_else(|| io::Error::other("missing cleanup filename"))?,
+            .ok_or_else(|| diagnostic!("missing cleanup filename", "缺少清理项的文件名"))?,
     )
 }
 
@@ -259,7 +291,7 @@ fn open_entry(parent: &File, name: &CStr, flags: libc::c_int) -> io::Result<File
     if fd == -1 {
         let error = io::Error::last_os_error();
         return Err(if error.raw_os_error() == Some(libc::ELOOP) {
-            io::Error::other("symbolic link not followed")
+            diagnostic!("symbolic link not followed", "未跟随符号链接")
         } else {
             error
         });
@@ -293,8 +325,8 @@ pub struct Outcome {
 
 pub enum MoveResult {
     Moved,
-    Skipped(String),
-    Failed(String),
+    Skipped(io::Error),
+    Failed(io::Error),
 }
 
 pub fn move_reviewed(locations: &Locations, items: &[&Item]) -> Vec<Outcome> {
@@ -306,9 +338,11 @@ pub fn move_reviewed(locations: &Locations, items: &[&Item]) -> Vec<Outcome> {
             path: item.path.clone(),
             result: match &account {
                 Ok((account, home)) => move_one(locations, item, *account, home),
-                Err(error) => {
-                    MoveResult::Skipped(format!("could not verify cleanup scope: {error}"))
-                }
+                Err(error) => MoveResult::Skipped(Diagnostic::context(
+                    "could not verify cleanup scope",
+                    "无法核实清理范围",
+                    error,
+                )),
             },
         })
         .collect()
@@ -338,12 +372,18 @@ fn cleanup_home(locations: &Locations, account: Account) -> io::Result<PathBuf> 
         return Err(io::Error::from_raw_os_error(result));
     }
     if entry.is_null() {
-        return Err(io::Error::other("no macOS account for the current user"));
+        return Err(diagnostic!(
+            "no macOS account for the current user",
+            "找不到当前用户的 macOS 账户"
+        ));
     }
     // SAFETY: a non-null result points to the record initialized by getpwuid_r.
     let entry = unsafe { record.assume_init() };
     if entry.pw_uid != account.uid || entry.pw_dir.is_null() {
-        return Err(io::Error::other("macOS account has no home directory"));
+        return Err(diagnostic!(
+            "macOS account has no home directory",
+            "macOS 账户没有主目录"
+        ));
     }
     // SAFETY: pw_dir points to a terminated field in the still-live fields buffer.
     let home = Path::new(OsStr::from_bytes(
@@ -354,8 +394,9 @@ fn cleanup_home(locations: &Locations, account: Account) -> io::Result<PathBuf> 
         || home.components().any(|part| part == Component::ParentDir)
         || home != locations.home
     {
-        return Err(io::Error::other(
+        return Err(diagnostic!(
             "discovery home differs from the macOS account home",
+            "查找使用的主目录与 macOS 账户主目录不同"
         ));
     }
     Ok(home.to_owned())
@@ -365,10 +406,16 @@ fn open_trash(home: &File, account: Account) -> io::Result<File> {
     let trash = open_entry(home, c".Trash", libc::O_DIRECTORY)?;
     let metadata = account.check_directory(&trash)?;
     if metadata.mode() & 0o077 != 0 {
-        return Err(io::Error::other("Trash is not private to the current user"));
+        return Err(diagnostic!(
+            "Trash is not private to the current user",
+            "废纸篓不是当前用户私有"
+        ));
     }
     if metadata.dev() != home.metadata()?.dev() {
-        return Err(io::Error::other("Trash is on another volume"));
+        return Err(diagnostic!(
+            "Trash is on another volume",
+            "废纸篓位于其他卷"
+        ));
     }
     Ok(trash)
 }
@@ -379,12 +426,20 @@ fn move_one(locations: &Locations, item: &Item, account: Account, home: &Path) -
             snapshot: Ok(snapshot),
         } if snapshot.container_metadata.is_some() => {
             let Some(identifier) = snapshot.relative.file_name().and_then(OsStr::to_str) else {
-                return MoveResult::Skipped("container identifier could not be verified".into());
+                return MoveResult::Skipped(diagnostic!(
+                    "container identifier could not be verified",
+                    "无法核实容器标识符"
+                ));
             };
             match check_container_program(locations, identifier, &mut Vec::new()) {
-                MainProgram::Found => return MoveResult::Skipped("main program found".into()),
+                MainProgram::Found => {
+                    return MoveResult::Skipped(diagnostic!("main program found", "已找到主程序"));
+                }
                 MainProgram::Incomplete => {
-                    return MoveResult::Skipped("required main program checks incomplete".into());
+                    return MoveResult::Skipped(diagnostic!(
+                        "required main program checks incomplete",
+                        "必要的主程序检查未完成"
+                    ));
                 }
                 MainProgram::NotFound => snapshot,
             }
@@ -394,7 +449,12 @@ fn move_one(locations: &Locations, item: &Item, account: Account, home: &Path) -
             snapshot: Ok(snapshot),
             ..
         } => snapshot,
-        _ => return MoveResult::Skipped("cleanup eligibility could not be verified".into()),
+        _ => {
+            return MoveResult::Skipped(diagnostic!(
+                "cleanup eligibility could not be verified",
+                "无法核实清理资格"
+            ));
+        }
     };
     let source = open_home(home).and_then(|home| {
         let (parent, name) = snapshot.recheck(&home, account)?;
@@ -402,14 +462,30 @@ fn move_one(locations: &Locations, item: &Item, account: Account, home: &Path) -
     });
     let (home, parent, name) = match source {
         Ok(source) => source,
-        Err(error) => return MoveResult::Skipped(format!("could not recheck source: {error}")),
+        Err(error) => {
+            return MoveResult::Skipped(Diagnostic::context(
+                "could not recheck source",
+                "无法复核源路径",
+                &error,
+            ));
+        }
     };
     let trash = match open_trash(&home, account) {
         Ok(trash) => trash,
-        Err(error) => return MoveResult::Failed(format!("could not verify Trash: {error}")),
+        Err(error) => {
+            return MoveResult::Failed(Diagnostic::context(
+                "could not verify Trash",
+                "无法核实废纸篓",
+                &error,
+            ));
+        }
     };
     if let Err(error) = snapshot.check_item(&parent, &name, account) {
-        return MoveResult::Skipped(format!("could not recheck source: {error}"));
+        return MoveResult::Skipped(Diagnostic::context(
+            "could not recheck source",
+            "无法复核源路径",
+            &error,
+        ));
     }
     // SAFETY: both directory FDs and the terminated filename remain valid for the call.
     // RENAME_EXCL cannot replace an existing Trash item and does not fall back to copying.
@@ -425,6 +501,6 @@ fn move_one(locations: &Locations, item: &Item, account: Account, home: &Path) -
     if result == 0 {
         MoveResult::Moved
     } else {
-        MoveResult::Failed(io::Error::last_os_error().to_string())
+        MoveResult::Failed(io::Error::last_os_error())
     }
 }
