@@ -1,3 +1,5 @@
+use crate::i18n::diagnostic;
+
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
@@ -189,7 +191,10 @@ fn find_cask(
                             None => {
                                 record_issue(
                                     &receipt,
-                                    "Cask app target is outside the checked application directories",
+                                    diagnostic!(
+                                        "Cask app target is outside the checked application directories",
+                                        "Cask 应用目标超出已检查的应用目录"
+                                    ),
                                     issues,
                                 );
                                 false
@@ -216,7 +221,10 @@ fn find_cask(
                         } else {
                             record_issue(
                                 &receipt,
-                                "Cask binary source is outside the checked Caskroom version",
+                                diagnostic!(
+                                    "Cask binary source is outside the checked Caskroom version",
+                                    "Cask 可执行文件的来源超出已检查的 Caskroom 版本目录"
+                                ),
                                 issues,
                             );
                         }
@@ -293,33 +301,63 @@ fn cask_artifacts(
         let version = field(source, "version")
             .and_then(string_path)
             .filter(|path| is_name(path))
-            .ok_or_else(|| io::Error::other("Missing or invalid Homebrew cask version"))?;
+            .ok_or_else(|| {
+                diagnostic!(
+                    "Missing or invalid Homebrew cask version",
+                    "缺少有效的 Homebrew cask 版本"
+                )
+            })?;
         let artifacts = field(record, "uninstall_artifacts")
             .and_then(|value| value.downcast::<NSArray>().ok())
-            .ok_or_else(|| io::Error::other("Missing Homebrew cask artifacts"))?;
+            .ok_or_else(|| {
+                diagnostic!(
+                    "Missing Homebrew cask artifacts",
+                    "缺少 Homebrew cask 项目记录"
+                )
+            })?;
         let mut programs = Vec::new();
         for artifact in artifacts.to_vec() {
-            let artifact = artifact
-                .downcast::<NSDictionary>()
-                .map_err(|_| io::Error::other("Invalid Homebrew cask artifact"))?;
+            let artifact = artifact.downcast::<NSDictionary>().map_err(|_| {
+                diagnostic!(
+                    "Invalid Homebrew cask artifact",
+                    "Homebrew cask 项目记录无效"
+                )
+            })?;
             if let Some(app) = field(&artifact, "app") {
-                let app = app
-                    .downcast::<NSArray>()
-                    .map_err(|_| io::Error::other("Invalid Homebrew cask app artifact"))?;
+                let app = app.downcast::<NSArray>().map_err(|_| {
+                    diagnostic!(
+                        "Invalid Homebrew cask app artifact",
+                        "Homebrew cask 应用记录无效"
+                    )
+                })?;
                 let source = app
                     .firstObject()
                     .and_then(string_path)
                     .filter(|path| is_relative_path(path) && has_app_extension(path))
-                    .ok_or_else(|| io::Error::other("Invalid Homebrew cask app path"))?;
+                    .ok_or_else(|| {
+                        diagnostic!(
+                            "Invalid Homebrew cask app path",
+                            "Homebrew cask 应用路径无效"
+                        )
+                    })?;
                 let target = if app.len() > 1 {
-                    let options = app
-                        .objectAtIndex(1)
-                        .downcast::<NSDictionary>()
-                        .map_err(|_| io::Error::other("Invalid Homebrew cask app options"))?;
+                    let options =
+                        app.objectAtIndex(1)
+                            .downcast::<NSDictionary>()
+                            .map_err(|_| {
+                                diagnostic!(
+                                    "Invalid Homebrew cask app options",
+                                    "Homebrew cask 应用选项无效"
+                                )
+                            })?;
                     field(&options, "target")
                         .map(|target| {
-                            string_path(target)
-                                .ok_or_else(|| io::Error::other("Invalid Homebrew cask app target"))
+                            string_path(target).ok_or_else(|| {
+                                diagnostic!(
+                                    "Invalid Homebrew cask app target",
+                                    "Homebrew cask 应用目标无效"
+                                )
+                            })
                         })
                         .transpose()?
                 } else {
@@ -333,48 +371,70 @@ fn cask_artifacts(
                     .ok()
                     .and_then(|array| array.firstObject())
                     .and_then(string_path)
-                    .ok_or_else(|| io::Error::other("Invalid Homebrew cask binary path"))?;
+                    .ok_or_else(|| {
+                        diagnostic!(
+                            "Invalid Homebrew cask binary path",
+                            "Homebrew cask 可执行文件路径无效"
+                        )
+                    })?;
                 programs.push(CaskArtifact::Binary(source));
             }
         }
         if programs.is_empty() {
-            return Err(io::Error::other(
+            return Err(diagnostic!(
                 "No supported app or binary in the Homebrew cask record",
+                "Homebrew cask 记录中没有受支持的应用或可执行文件"
             ));
         }
         Ok((version, programs))
     })
 }
 
-fn cask_record_matches_bundle_id(
-    record: &NSDictionary,
-    bundle_id: &str,
-) -> Result<bool, &'static str> {
+fn cask_record_matches_bundle_id(record: &NSDictionary, bundle_id: &str) -> io::Result<bool> {
     let matches_id = |value: Retained<AnyObject>| {
         value
             .downcast::<NSString>()
             .map(|value| value.to_string() == bundle_id)
-            .map_err(|_| "Invalid Homebrew cask quit identifier")
+            .map_err(|_| {
+                diagnostic!(
+                    "Invalid Homebrew cask quit identifier",
+                    "Homebrew cask 的 quit 标识符无效"
+                )
+            })
     };
     autoreleasepool(|_| {
         let artifacts = field(record, "uninstall_artifacts")
             .and_then(|value| value.downcast::<NSArray>().ok())
-            .ok_or("Missing or invalid Homebrew cask artifacts")?;
+            .ok_or_else(|| {
+                diagnostic!(
+                    "Missing or invalid Homebrew cask artifacts",
+                    "缺少有效的 Homebrew cask 项目记录"
+                )
+            })?;
         let mut matched = false;
         for artifact in artifacts.to_vec() {
-            let artifact = artifact
-                .downcast::<NSDictionary>()
-                .map_err(|_| "Invalid Homebrew cask artifact")?;
+            let artifact = artifact.downcast::<NSDictionary>().map_err(|_| {
+                diagnostic!(
+                    "Invalid Homebrew cask artifact",
+                    "Homebrew cask 项目记录无效"
+                )
+            })?;
             let Some(actions) = field(&artifact, "uninstall") else {
                 continue;
             };
-            let actions = actions
-                .downcast::<NSArray>()
-                .map_err(|_| "Invalid Homebrew cask uninstall actions")?;
+            let actions = actions.downcast::<NSArray>().map_err(|_| {
+                diagnostic!(
+                    "Invalid Homebrew cask uninstall actions",
+                    "Homebrew cask 卸载操作列表无效"
+                )
+            })?;
             for action in actions.to_vec() {
-                let action = action
-                    .downcast::<NSDictionary>()
-                    .map_err(|_| "Invalid Homebrew cask uninstall action")?;
+                let action = action.downcast::<NSDictionary>().map_err(|_| {
+                    diagnostic!(
+                        "Invalid Homebrew cask uninstall action",
+                        "Homebrew cask 卸载操作无效"
+                    )
+                })?;
                 let Some(quit) = field(&action, "quit") else {
                     continue;
                 };
@@ -459,32 +519,43 @@ fn installation_record(
     let Some(source) =
         field(&record, "source").and_then(|value| value.downcast::<NSDictionary>().ok())
     else {
-        record_issue(path, "Missing Homebrew installation record source", issues);
+        record_issue(
+            path,
+            diagnostic!(
+                "Missing Homebrew installation record source",
+                "Homebrew 安装记录缺少 source 字段"
+            ),
+            issues,
+        );
         return None;
     };
     Some((record, source, file_type))
 }
 
 fn read_installation_record(path: &Path) -> io::Result<(Retained<NSDictionary>, fs::FileType)> {
-    let (bytes, file_type) = read_metadata_file(path, "Homebrew installation record")?;
+    let (bytes, file_type) =
+        read_metadata_file(path, ("Homebrew installation record", "Homebrew 安装记录"))?;
     autoreleasepool(|_| {
         let value = NSJSONSerialization::JSONObjectWithData_options_error(
             &NSData::with_bytes(&bytes),
             NSJSONReadingOptions::empty(),
         )
         .map_err(|error| io::Error::other(error.localizedDescription().to_string()))?;
-        let record = value
-            .downcast::<NSDictionary>()
-            .map_err(|_| io::Error::other("Expected a Homebrew installation record dictionary"))?;
+        let record = value.downcast::<NSDictionary>().map_err(|_| {
+            diagnostic!(
+                "Expected a Homebrew installation record dictionary",
+                "Homebrew 安装记录应为字典"
+            )
+        })?;
         Ok((record, file_type))
     })
 }
 
-fn record_issue(path: &Path, reason: &str, issues: &mut Vec<CheckIssue>) {
+fn record_issue(path: &Path, error: io::Error, issues: &mut Vec<CheckIssue>) {
     issues.push(CheckIssue {
         source: SOURCE,
         path: path.to_path_buf(),
-        error: io::Error::other(reason),
+        error,
     });
 }
 

@@ -28,7 +28,10 @@ ROWS, COLS = RATATUI_PTY["ROWS"], RATATUI_PTY["COLS"]
 
 
 class Session:
-    def __init__(self, binary, home, fixture_root, path_dirs=(), *, size=(ROWS, COLS)):
+    def __init__(
+        self, binary, home, fixture_root, path_dirs=(), *, size=(ROWS, COLS),
+        locale=None, prompt="Application name or Bundle ID",
+    ):
         self.screen = Screen()
         self.transcript = bytearray()
         self.shell, self.fd = pty.fork()
@@ -38,13 +41,16 @@ class Session:
                 HOME=str(home), LFD_TEST_ROOT=str(fixture_root),
                 PATH=os.pathsep.join(map(str, path_dirs)),
             )
+            for key in ("LFD_LANG", "LC_ALL", "LC_MESSAGES", "LANG"):
+                os.environ.pop(key, None)
+            os.environ.update({"LFD_LANG": "en"} if locale is None else locale)
             os.execl("/bin/sh", "sh", "-i")
         try:
             fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
             self.expect(r"lfd-smoke> ", terminal=True)
             self.original_settings = termios.tcgetattr(self.fd)
             self.send((shlex.quote(binary) + "; printf 'lfd-exit:%s\\n' \"$?\"\n").encode())
-            self.expect("Application name or Bundle ID")
+            self.expect(prompt)
         except BaseException:
             self.close()
             raise
@@ -133,8 +139,8 @@ class IsolatedTests(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
 
-    def start(self, *path_dirs, size=(ROWS, COLS)):
-        session = Session(BINARY, self.home, self.root, path_dirs, size=size)
+    def start(self, *path_dirs, **options):
+        session = Session(BINARY, self.home, self.root, path_dirs, **options)
         self.addCleanup(session.close)
         return session
 
@@ -199,6 +205,68 @@ class LayoutTests(IsolatedTests):
         session.quit()
         self.assertTrue(container.is_dir())
 
+
+class LanguageTests(IsolatedTests):
+    def test_selects_a_language_from_the_override_and_terminal_locale(self):
+        english = "Application name or Bundle ID"
+        chinese = "查找应用"
+        for locale, prompt in [
+            ({"LFD_LANG": "zh-CN", "LC_ALL": "C"}, chinese),
+            ({"LFD_LANG": "en", "LC_ALL": "zh_CN.UTF-8"}, english),
+            ({"LC_ALL": "C", "LC_MESSAGES": "zh_CN.UTF-8"}, english),
+            ({"LC_MESSAGES": "zh_CN.UTF-8", "LANG": "en_US.UTF-8"}, chinese),
+            ({"LFD_LANG": "de", "LANG": "zh-Hans-CN"}, chinese),
+            ({"LANG": "zh_TW.UTF-8"}, english),
+            ({}, english),
+        ]:
+            with self.subTest(locale=locale):
+                session = self.start(locale=locale, prompt=prompt)
+                session.quit(b"\x1b")
+
+    def test_localizes_validation_and_read_only_evidence(self):
+        hidden = self.home / ".zcode"
+        hidden.mkdir()
+        application_dir = self.root / "Applications"
+        application_dir.mkdir()
+        (application_dir / "Other.app").symlink_to(application_dir / "Missing.app")
+
+        session = self.start(size=(24, 64), locale={"LFD_LANG": "zh-CN"}, prompt="查找应用")
+        session.search("")
+        session.expect("请输入应用名称")
+        session.search("zcode")
+        session.expect("可能匹配")
+        session.expect(re.escape(str(hidden)))
+        session.expect("仅供查看：超出清理范围。")
+        session.send(b"\x1b[6~")
+        session.expect("仅文件名匹配")
+        session.send(b"i")
+        session.expect("无法检查的位置")
+        session.expect("未跟随应用包符号链接")
+        session.quit()
+
+    def test_localizes_cleanup_actions_and_preserves_default_cancel(self):
+        bundle_id = "org.lfd.language"
+        container = make_container(self.home, bundle_id)
+        trash = self.home / ".Trash"
+        trash.mkdir(mode=0o700)
+        session = self.start(size=(24, 64), locale={"LANG": "zh_CN.UTF-8"}, prompt="查找应用")
+        session.search(bundle_id)
+        session.expect("残留候选")
+        session.expect("Space 勾选或取消")
+        session.send(b" \r")
+        session.expect(r"\[ 取消 \]")
+        session.expect("清理预览")
+        session.expect("包含目录中的所有子项")
+        session.expect("风险：可能包含保留的用户数据")
+        session.send(b"\r")
+        session.expect("残留候选")
+        self.assertTrue(container.is_dir())
+        session.send(b"\r")
+        session.expect(r"\[ 取消 \]")
+        session.send(b"\x1b[C\r")
+        session.expect("已移到废纸篓")
+        session.quit()
+        self.assertTrue((trash / container.name).is_dir())
 
 class ContainerTests(IsolatedTests):
     def test_moves_an_exact_metadata_matched_container_without_registration(self):
@@ -1818,11 +1886,18 @@ class CommandTests(IsolatedTests):
 
 class DefaultBuildTests(IsolatedTests):
     def test_rejects_arguments_instead_of_searching_an_arbitrary_path(self):
-        result = subprocess.run(
-            [BINARY, "/Applications/Example.app"], capture_output=True, text=True, timeout=5,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("lfd does not take arguments", result.stderr)
+        for language, message in [
+            ("en", "lfd does not take arguments"),
+            ("zh-CN", "lfd 不接受命令行参数"),
+        ]:
+            with self.subTest(language=language):
+                result = subprocess.run(
+                    [BINARY, "/Applications/Example.app"],
+                    env=dict(os.environ, LFD_LANG=language),
+                    capture_output=True, text=True, timeout=5,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
 
     def test_searches_the_native_macos_private_temporary_directory(self):
         directory = subprocess.check_output(
@@ -1884,5 +1959,5 @@ class DefaultBuildTests(IsolatedTests):
 
 if __name__ == "__main__":
     BINARY = os.path.abspath(sys.argv[1])
-    tests = sys.argv[2:] or ["FixtureTests", "CommandTests", "TrashTests", "ContainerTests", "LayoutTests"]
+    tests = sys.argv[2:] or ["FixtureTests", "CommandTests", "TrashTests", "ContainerTests", "LayoutTests", "LanguageTests"]
     unittest.main(argv=[sys.argv[0], *tests], verbosity=2)

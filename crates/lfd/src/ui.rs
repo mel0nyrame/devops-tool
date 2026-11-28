@@ -15,8 +15,9 @@ use crate::{
     cleanup::{CONTAINER_METADATA, MoveResult, Outcome},
     discovery::{
         ArtifactKind, BundleMatch, CheckIssue, CheckSource, Evidence, Identity, Item, MainProgram,
-        Report,
+        Report, SelectionBlocker,
     },
+    i18n::{Diagnostic, Language, tr},
 };
 
 const ACCENT: Style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
@@ -28,15 +29,23 @@ const MUTED: Style = Style::new().add_modifier(Modifier::DIM);
 const WARNING: Style = STRONG.fg(Color::Yellow);
 const DANGER: Style = STRONG.fg(Color::Red);
 
-pub fn draw_search(frame: &mut Frame, input: &str, error: &str) {
-    let body = screen(frame, "Search", "", &[("Enter", "Search"), ("Esc", "Quit")]);
+pub fn draw_search(frame: &mut Frame, language: Language, input: &str, error: &str) {
+    let body = screen(
+        frame,
+        tr!(language, "Search", "查找"),
+        "",
+        &[
+            ("Enter", tr!(language, "Search", "查找")),
+            ("Esc", tr!(language, "Quit", "退出")),
+        ],
+    );
     let [card] = Layout::horizontal([Constraint::Max(76)])
         .flex(Flex::Center)
         .areas(body);
     let [card] = Layout::vertical([Constraint::Max(11)])
         .flex(Flex::Center)
         .areas(card);
-    let block = section("Find an application");
+    let block = section(tr!(language, "Find an application", "查找应用"));
     let inner = block.inner(card);
     frame.render_widget(block, card);
     let [help, field, hint] = Layout::vertical([
@@ -46,14 +55,16 @@ pub fn draw_search(frame: &mut Frame, input: &str, error: &str) {
     ])
     .areas(inner);
     frame.render_widget(
-        Paragraph::new(
+        Paragraph::new(tr!(
+            language,
             "Application name or Bundle ID, command name, Homebrew package, or .pkg package ID.",
-        )
+            "输入应用名称、Bundle ID、命令名、Homebrew 包名或 .pkg 包标识符。"
+        ))
         .wrap(Wrap { trim: true }),
         help,
     );
 
-    let field_block = section("Query").border_style(ACCENT);
+    let field_block = section(tr!(language, "Query", "查询")).border_style(ACCENT);
     let field_width = usize::from(field_block.inner(field).width);
     let line = Line::from(vec![Span::raw(visible(input)), Span::styled(" ", FOCUS)]);
     let offset = line
@@ -65,7 +76,11 @@ pub fn draw_search(frame: &mut Frame, input: &str, error: &str) {
         field,
     );
     let message = if error.is_empty() {
-        Line::from("Search checks local locations and leaves your files untouched.")
+        Line::from(tr!(
+            language,
+            "Search checks local locations and leaves your files untouched.",
+            "查找只读取本机信息。"
+        ))
     } else {
         Line::styled(error, DANGER)
     };
@@ -74,6 +89,7 @@ pub fn draw_search(frame: &mut Frame, input: &str, error: &str) {
 
 pub fn draw_choices(
     frame: &mut Frame,
+    language: Language,
     query: &str,
     identities: &[Identity],
     selection: &mut ListState,
@@ -81,13 +97,13 @@ pub fn draw_choices(
 ) {
     let body = screen(
         frame,
-        "Choose one application",
+        tr!(language, "Choose one application", "选择一个应用"),
         query,
         &[
-            ("↑/↓", "Browse"),
-            ("PgUp/PgDn", "Details"),
-            ("Enter", "Choose"),
-            ("q / Esc", "Quit"),
+            ("↑/↓", tr!(language, "Browse", "浏览")),
+            ("PgUp/PgDn", tr!(language, "Details", "详情")),
+            ("Enter", tr!(language, "Choose", "选择")),
+            ("q / Esc", tr!(language, "Quit", "退出")),
         ],
     );
     let [hint, main] = Layout::vertical([
@@ -96,25 +112,32 @@ pub fn draw_choices(
     ])
     .areas(body);
     frame.render_widget(
-        Paragraph::new("Name-only artifacts are not assigned to a selected identity.")
-            .wrap(Wrap { trim: true }),
+        Paragraph::new(tr!(
+            language,
+            "Name-only artifacts are not assigned to a selected identity.",
+            "仅按名称匹配的项目不会归入所选身份。"
+        ))
+        .wrap(Wrap { trim: true }),
         hint,
     );
     let [left, right] = browser(main, 55);
     let rows = identities.iter().map(|identity| {
         ListItem::new(Text::from(vec![
-            Line::styled(identity_label(identity), STRONG),
+            Line::styled(identity_label(language, identity), STRONG),
             Line::from(display_path(identity.path())),
         ]))
     });
     frame.render_stateful_widget(
-        list(rows, format!("Matches · {}", identities.len())),
+        list(
+            rows,
+            tr!(language, "Matches · {}", "匹配项 · {}", identities.len()),
+        ),
         left,
         selection,
     );
     if let Some(identity) = selection.selected().and_then(|index| identities.get(index)) {
         let mut details = vec![
-            Line::styled(identity_label(identity), STRONG),
+            Line::styled(identity_label(language, identity), STRONG),
             Line::from(display_path(identity.path())),
         ];
         if let Identity::Homebrew(package) = identity
@@ -123,36 +146,59 @@ pub fn draw_choices(
             details.extend([
                 Line::default(),
                 Line::styled(
-                    format!(
+                    tr!(
+                        language,
                         "Bundle ID: {}",
-                        visible(app.identifier().unwrap_or("unavailable"))
+                        "Bundle ID：{}",
+                        visible(app.identifier().unwrap_or(tr!(
+                            language,
+                            "unavailable",
+                            "无法取得"
+                        )))
                     ),
                     STRONG,
                 ),
                 Line::from(display_path(&app.path)),
             ]);
         }
-        frame.render_widget(panel(details, "Installation", scroll), right);
+        frame.render_widget(
+            panel(details, tr!(language, "Installation", "安装信息"), scroll),
+            right,
+        );
     }
 }
 
-fn identity_label(identity: &Identity) -> String {
+fn identity_label(language: Language, identity: &Identity) -> String {
     match identity {
         Identity::Application(app) => {
-            format!(
+            tr!(
+                language,
                 "Bundle ID: {}",
-                visible(app.identifier().unwrap_or("unavailable"))
+                "Bundle ID：{}",
+                visible(
+                    app.identifier()
+                        .unwrap_or(tr!(language, "unavailable", "无法取得"))
+                )
             )
         }
         Identity::PackageReceipt(receipt) => {
-            format!("Package ID: {}", visible(&receipt.identifier))
+            tr!(
+                language,
+                "Package ID: {}",
+                "包标识符：{}",
+                visible(&receipt.identifier)
+            )
         }
-        Identity::Command(item) => format!(
+        Identity::Command(item) => tr!(
+            language,
             "Executable: {}",
+            "可执行文件：{}",
             visible(&item.path.file_name().unwrap_or_default().to_string_lossy())
         ),
-        Identity::Homebrew(package) => format!(
+        Identity::Homebrew(package) => tr!(
+            language,
             "Homebrew {}: {}",
+            "Homebrew {}：{}",
             package.kind.name(),
             visible(
                 &package
@@ -167,6 +213,7 @@ fn identity_label(identity: &Identity) -> String {
 
 pub fn draw_report(
     frame: &mut Frame,
+    language: Language,
     query: &str,
     report: &Report,
     selection: &mut ListState,
@@ -174,46 +221,61 @@ pub fn draw_report(
     empty_preview: bool,
     scroll: u16,
 ) {
-    let mut keys = vec![("↑/↓", "Browse"), ("PgUp/PgDn", "Evidence")];
+    let mut keys = vec![
+        ("↑/↓", tr!(language, "Browse", "浏览")),
+        ("PgUp/PgDn", tr!(language, "Evidence", "证据")),
+    ];
     if !report.issues.is_empty() {
-        keys.push(("i", "Check issues"));
+        keys.push(("i", tr!(language, "Check issues", "检查问题")));
     }
-    keys.push(("q / Esc", "Quit"));
-    let body = screen(frame, "Results", query, &keys);
+    keys.push(("q / Esc", tr!(language, "Quit", "退出")));
+    let body = screen(frame, tr!(language, "Results", "结果"), query, &keys);
     let (title, status, tone) = match report.main_program {
         MainProgram::Found => (
-            "Related items",
-            "Main program found in the checked locations.",
+            tr!(language, "Related items", "关联项"),
+            tr!(
+                language,
+                "Main program found in the checked locations.",
+                "在已检查的位置找到主程序。"
+            ),
             ACCENT,
         ),
         MainProgram::NotFound => (
-            "Leftover candidates",
-            "Main program not found in the checked locations.
-This does not prove uninstallation.",
+            tr!(language, "Leftover candidates", "残留候选"),
+            tr!(
+                language,
+                "Main program not found in the checked locations.\nThis does not prove uninstallation.",
+                "在已检查的位置未找到主程序。\n此结果无法证明应用已卸载。"
+            ),
             WARNING,
         ),
         MainProgram::Incomplete => (
-            "Possible matches",
-            "Main program check incomplete.",
+            tr!(language, "Possible matches", "可能匹配"),
+            tr!(
+                language,
+                "Main program check incomplete.",
+                "主程序检查未完成。"
+            ),
             WARNING,
         ),
     };
     let mut summary = vec![Line::from(vec![
         Span::styled(title, tone),
-        Span::raw(format!(
-            "  ·  {} {}",
-            report.items.len(),
-            if report.items.len() == 1 {
-                "item"
-            } else {
-                "items"
-            }
-        )),
+        Span::raw(if report.items.len() == 1 {
+            tr!(language, "  ·  1 item", "  ·  1 项").to_owned()
+        } else {
+            tr!(language, "  ·  {} items", "  ·  {} 项", report.items.len())
+        }),
     ])];
     summary.extend(status.lines().map(Line::from));
     if !report.issues.is_empty() {
         summary.push(Line::styled(
-            format!("Uncheckable locations: {}", report.issues.len()),
+            tr!(
+                language,
+                "Uncheckable locations: {}",
+                "无法检查的位置：{}",
+                report.issues.len()
+            ),
             WARNING,
         ));
     }
@@ -226,22 +288,29 @@ This does not prove uninstallation.",
     let focused = selection
         .selected()
         .and_then(|index| report.items.get(index));
-    let mut selection_line = vec![Span::styled(format!("Selected: {}", marked.len()), STRONG)];
+    let mut selection_line = vec![Span::styled(
+        tr!(language, "Selected: {}", "已勾选：{}", marked.len()),
+        STRONG,
+    )];
     if empty_preview {
-        selection_line.push(Span::raw(" · Nothing selected for preview."));
+        selection_line.push(Span::raw(tr!(
+            language,
+            " · Nothing selected for preview.",
+            " · 未勾选任何预览项。"
+        )));
     } else {
         if focused.is_some_and(|item| item.selection_blocker(report).is_none()) {
             selection_line.extend([
                 Span::raw(" · "),
                 Span::styled("Space", ACCENT),
-                Span::raw(" toggle"),
+                Span::raw(tr!(language, " toggle", " 勾选或取消")),
             ]);
         }
         if !marked.is_empty() {
             selection_line.extend([
                 Span::raw(" · "),
                 Span::styled("Enter", ACCENT),
-                Span::raw(" preview"),
+                Span::raw(tr!(language, " preview", " 预览")),
             ]);
         }
     }
@@ -271,43 +340,75 @@ This does not prove uninstallation.",
         };
         ListItem::new(Text::from(vec![
             Line::from(format!("{checkbox}{name}")),
-            Line::styled(format!("{indent}{}", kind_name(item.kind)), MUTED),
+            Line::styled(format!("{indent}{}", kind_name(language, item.kind)), MUTED),
         ]))
     });
     if let Some(item) = focused {
-        frame.render_stateful_widget(list(rows, "Matches"), left, selection);
-        frame.render_widget(panel(evidence(item, report), "Evidence", scroll), right);
+        frame.render_stateful_widget(
+            list(rows, tr!(language, "Matches", "匹配项")),
+            left,
+            selection,
+        );
+        frame.render_widget(
+            panel(
+                evidence(language, item, report),
+                tr!(language, "Evidence", "证据"),
+                scroll,
+            ),
+            right,
+        );
     } else {
-        frame.render_widget(panel("No matching items.", "Matches", 0), main);
+        frame.render_widget(
+            panel(
+                tr!(language, "No matching items.", "没有匹配项。"),
+                tr!(language, "Matches", "匹配项"),
+                0,
+            ),
+            main,
+        );
     }
 
     let mut controls = vec![Line::from(selection_line)];
     if selection_disabled {
         controls.push(Line::styled(
-            "Selection disabled: required main program checks incomplete.",
+            tr!(
+                language,
+                "Selection disabled: required main program checks incomplete.",
+                "无法勾选：必要的主程序检查未完成。"
+            ),
             WARNING,
         ));
     }
     frame.render_widget(Paragraph::new(controls).wrap(Wrap { trim: true }), footer);
 }
 
-pub fn draw_preview(frame: &mut Frame, items: &[&Item], move_to_trash: bool, scroll: u16) {
+pub fn draw_preview(
+    frame: &mut Frame,
+    language: Language,
+    items: &[&Item],
+    move_to_trash: bool,
+    scroll: u16,
+) {
     let body = screen(
         frame,
-        "Cleanup preview",
+        tr!(language, "Cleanup preview", "清理预览"),
         "",
         &[
-            ("←/→", "Choose"),
-            ("Enter", "Confirm"),
-            ("Esc", "Return"),
-            ("PgUp/PgDn", "Scroll"),
+            ("←/→", tr!(language, "Choose", "选择")),
+            ("Enter", tr!(language, "Confirm", "确认")),
+            ("Esc", tr!(language, "Return", "返回")),
+            ("PgUp/PgDn", tr!(language, "Scroll", "滚动")),
         ],
     );
     let [details, actions] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(2)]).areas(body);
     let mut lines = vec![
         Line::styled(
-            "Only these paths will be moved if you confirm Move to Trash.",
+            tr!(
+                language,
+                "Only these paths will be moved if you confirm Move to Trash.",
+                "确认「移到废纸篓」后，只会移动以下路径。"
+            ),
             WARNING,
         ),
         Line::default(),
@@ -315,24 +416,45 @@ pub fn draw_preview(frame: &mut Frame, items: &[&Item], move_to_trash: bool, scr
     for item in items {
         lines.push(Line::styled(display_path(&item.path), STRONG));
         if item.file_type.is_dir() {
-            lines.push(Line::from("Includes all descendants."));
+            lines.push(Line::from(tr!(
+                language,
+                "Includes all descendants.",
+                "包含目录中的所有子项。"
+            )));
         }
-        lines.push(Line::from(format!("Risk: {}.", item.kind.risk())));
+        lines.push(Line::from(tr!(
+            language,
+            "Risk: {}.",
+            "风险：{}。",
+            risk(language, item.kind)
+        )));
         lines.push(Line::default());
     }
     frame.render_widget(
-        panel(lines, format!("Paths to move · {}", items.len()), scroll),
+        panel(
+            lines,
+            tr!(
+                language,
+                "Paths to move · {}",
+                "待移动路径 · {}",
+                items.len()
+            ),
+            scroll,
+        ),
         details,
     );
     let [cancel, trash] = if move_to_trash {
         [
-            Span::raw("  Cancel  "),
-            Span::styled("[ Move to Trash ]", DANGER.add_modifier(Modifier::REVERSED)),
+            Span::raw(tr!(language, "  Cancel  ", "  取消  ")),
+            Span::styled(
+                tr!(language, "[ Move to Trash ]", "[ 移到废纸篓 ]"),
+                DANGER.add_modifier(Modifier::REVERSED),
+            ),
         ]
     } else {
         [
-            Span::styled("[ Cancel ]", FOCUS),
-            Span::styled("  Move to Trash  ", DANGER),
+            Span::styled(tr!(language, "[ Cancel ]", "[ 取消 ]"), FOCUS),
+            Span::styled(tr!(language, "  Move to Trash  ", "  移到废纸篓  "), DANGER),
         ]
     };
     frame.render_widget(
@@ -341,23 +463,40 @@ pub fn draw_preview(frame: &mut Frame, items: &[&Item], move_to_trash: bool, scr
     );
 }
 
-pub fn draw_outcomes(frame: &mut Frame, outcomes: &[Outcome], scroll: u16) {
+pub fn draw_outcomes(frame: &mut Frame, language: Language, outcomes: &[Outcome], scroll: u16) {
     let body = screen(
         frame,
-        "Cleanup results",
+        tr!(language, "Cleanup results", "清理结果"),
         "",
-        &[("PgUp/PgDn", "Scroll"), ("q / Esc", "Quit")],
+        &[
+            ("PgUp/PgDn", tr!(language, "Scroll", "滚动")),
+            ("q / Esc", tr!(language, "Quit", "退出")),
+        ],
     );
     let mut lines = Vec::new();
     for outcome in outcomes {
         let status = match &outcome.result {
-            MoveResult::Moved => Line::styled("Moved to Trash", ACCENT),
-            MoveResult::Skipped(reason) => {
-                Line::styled(format!("Skipped: {}", visible(reason)), WARNING)
+            MoveResult::Moved => {
+                Line::styled(tr!(language, "Moved to Trash", "已移到废纸篓"), ACCENT)
             }
-            MoveResult::Failed(reason) => {
-                Line::styled(format!("Failed: {}", visible(reason)), DANGER)
-            }
+            MoveResult::Skipped(reason) => Line::styled(
+                tr!(
+                    language,
+                    "Skipped: {}",
+                    "已跳过：{}",
+                    visible(&Diagnostic::display(language, reason))
+                ),
+                WARNING,
+            ),
+            MoveResult::Failed(reason) => Line::styled(
+                tr!(
+                    language,
+                    "Failed: {}",
+                    "失败：{}",
+                    visible(&Diagnostic::display(language, reason))
+                ),
+                DANGER,
+            ),
         };
         lines.extend([
             status,
@@ -368,7 +507,12 @@ pub fn draw_outcomes(frame: &mut Frame, outcomes: &[Outcome], scroll: u16) {
     frame.render_widget(
         panel(
             lines,
-            format!("Paths reviewed · {}", outcomes.len()),
+            tr!(
+                language,
+                "Paths reviewed · {}",
+                "已复核路径 · {}",
+                outcomes.len()
+            ),
             scroll,
         ),
         body,
@@ -377,6 +521,7 @@ pub fn draw_outcomes(frame: &mut Frame, outcomes: &[Outcome], scroll: u16) {
 
 pub fn draw_issues(
     frame: &mut Frame,
+    language: Language,
     query: &str,
     issues: &[CheckIssue],
     selection: &mut ListState,
@@ -384,13 +529,13 @@ pub fn draw_issues(
 ) {
     let body = screen(
         frame,
-        "Uncheckable locations",
+        tr!(language, "Uncheckable locations", "无法检查的位置"),
         query,
         &[
-            ("↑/↓", "Browse"),
-            ("PgUp/PgDn", "Details"),
-            ("i", "Results"),
-            ("q / Esc", "Quit"),
+            ("↑/↓", tr!(language, "Browse", "浏览")),
+            ("PgUp/PgDn", tr!(language, "Details", "详情")),
+            ("i", tr!(language, "Results", "结果")),
+            ("q / Esc", tr!(language, "Quit", "退出")),
         ],
     );
     let [left, right] = browser(body, 29);
@@ -398,25 +543,45 @@ pub fn draw_issues(
         .iter()
         .map(|issue| visible(&issue.path.file_name().unwrap_or_default().to_string_lossy()));
     frame.render_stateful_widget(
-        list(rows, format!("Locations · {}", issues.len())),
+        list(
+            rows,
+            tr!(language, "Locations · {}", "位置 · {}", issues.len()),
+        ),
         left,
         selection,
     );
     if let Some(issue) = selection.selected().and_then(|index| issues.get(index)) {
         let source = match issue.source {
-            CheckSource::Applications => "Application directory",
-            CheckSource::BundleMetadata => "Bundle metadata",
-            CheckSource::PathCommand => "PATH command check",
-            CheckSource::Homebrew => "Homebrew location or record",
-            CheckSource::UserData => "User data location",
-            CheckSource::PackageReceipts => "Registered .pkg receipts",
-            CheckSource::PackageReceiptPaths => "Path recorded by a registered .pkg receipt",
-            CheckSource::ReferenceContent => "Shared reference source",
+            CheckSource::Applications => tr!(language, "Application directory", "应用目录"),
+            CheckSource::BundleMetadata => tr!(language, "Bundle metadata", "应用包元数据"),
+            CheckSource::PathCommand => tr!(language, "PATH command check", "PATH 命令检查"),
+            CheckSource::Homebrew => tr!(
+                language,
+                "Homebrew location or record",
+                "Homebrew 位置或记录"
+            ),
+            CheckSource::UserData => tr!(language, "User data location", "用户数据位置"),
+            CheckSource::PackageReceipts => {
+                tr!(language, "Registered .pkg receipts", "已登记的 .pkg 收据")
+            }
+            CheckSource::PackageReceiptPaths => tr!(
+                language,
+                "Path recorded by a registered .pkg receipt",
+                "已登记的 .pkg 收据记录的路径"
+            ),
+            CheckSource::ReferenceContent => {
+                tr!(language, "Shared reference source", "共享引用来源")
+            }
         };
         let reason = if issue.error.raw_os_error() == Some(libc::ELOOP) {
-            format!("symbolic link not followed: {}", issue.error)
+            tr!(
+                language,
+                "symbolic link not followed: {}",
+                "未跟随符号链接：{}",
+                issue.error
+            )
         } else {
-            issue.error.to_string()
+            Diagnostic::display(language, &issue.error)
         };
         let lines = vec![
             Line::styled(display_path(&issue.path), STRONG),
@@ -424,7 +589,10 @@ pub fn draw_issues(
             Line::styled(source, STRONG),
             Line::from(visible(&reason)),
         ];
-        frame.render_widget(panel(lines, "Could not check", scroll), right);
+        frame.render_widget(
+            panel(lines, tr!(language, "Could not check", "检查失败"), scroll),
+            right,
+        );
     }
 }
 
@@ -524,61 +692,183 @@ fn panel<'a>(
         .scroll((scroll, 0))
 }
 
-fn kind_name(kind: ArtifactKind) -> &'static str {
+fn kind_name(language: Language, kind: ArtifactKind) -> &'static str {
     match kind {
-        ArtifactKind::ApplicationBundle => "Application bundle",
-        ArtifactKind::StandaloneCommand => "Executable command",
-        ArtifactKind::HomebrewRecord => "Homebrew record",
-        ArtifactKind::ApplicationData => "Application data",
-        ArtifactKind::Preferences => "Preferences",
-        ArtifactKind::Cache => "Cache",
-        ArtifactKind::PackageReceipt => "Registered .pkg receipt",
-        ArtifactKind::Configuration => "Configuration",
-        ArtifactKind::State => "State",
-        ArtifactKind::Logs => "Logs",
-        ArtifactKind::TemporaryData => "Temporary data",
-        ArtifactKind::SharedConfiguration => "Shared configuration",
-        ArtifactKind::ExtensionSource => "Extension source",
+        ArtifactKind::ApplicationBundle => tr!(language, "Application bundle", "应用包"),
+        ArtifactKind::StandaloneCommand => tr!(language, "Executable command", "可执行命令"),
+        ArtifactKind::HomebrewRecord => tr!(language, "Homebrew record", "Homebrew 记录"),
+        ArtifactKind::ApplicationData => tr!(language, "Application data", "应用数据"),
+        ArtifactKind::Preferences => tr!(language, "Preferences", "偏好设置"),
+        ArtifactKind::Cache => tr!(language, "Cache", "缓存"),
+        ArtifactKind::PackageReceipt => {
+            tr!(language, "Registered .pkg receipt", "已登记的 .pkg 收据")
+        }
+        ArtifactKind::Configuration => tr!(language, "Configuration", "配置"),
+        ArtifactKind::State => tr!(language, "State", "状态数据"),
+        ArtifactKind::Logs => tr!(language, "Logs", "日志"),
+        ArtifactKind::TemporaryData => tr!(language, "Temporary data", "临时数据"),
+        ArtifactKind::SharedConfiguration => tr!(language, "Shared configuration", "共享配置"),
+        ArtifactKind::ExtensionSource => tr!(language, "Extension source", "扩展源文件"),
     }
 }
 
-fn evidence(item: &Item, report: &Report) -> Text<'static> {
+fn risk(language: Language, kind: ArtifactKind) -> &'static str {
+    match kind {
+        ArtifactKind::ApplicationBundle => tr!(
+            language,
+            "may contain an installed application",
+            "可能包含已安装的应用"
+        ),
+        ArtifactKind::StandaloneCommand => {
+            tr!(language, "not launched or inspected", "未启动或检查该命令")
+        }
+        ArtifactKind::HomebrewRecord => tr!(
+            language,
+            "installation evidence, not proof of a current main program",
+            "安装记录无法证明主程序当前存在"
+        ),
+        ArtifactKind::ApplicationData => tr!(
+            language,
+            "may contain retained user data",
+            "可能包含保留的用户数据"
+        ),
+        ArtifactKind::Preferences => tr!(
+            language,
+            "may contain retained settings",
+            "可能包含保留的设置"
+        ),
+        ArtifactKind::Cache => tr!(
+            language,
+            "may contain cached data the application would need to recreate",
+            "可能包含应用需要重新生成的缓存"
+        ),
+        ArtifactKind::PackageReceipt => tr!(language, "historical evidence only", "仅为历史记录"),
+        ArtifactKind::Configuration => tr!(
+            language,
+            "may contain retained settings",
+            "可能包含保留的设置"
+        ),
+        ArtifactKind::State => tr!(
+            language,
+            "may contain retained sessions or user data",
+            "可能包含保留的会话或用户数据"
+        ),
+        ArtifactKind::Logs => tr!(
+            language,
+            "may contain retained activity records",
+            "可能包含保留的活动记录"
+        ),
+        ArtifactKind::TemporaryData => tr!(
+            language,
+            "contents and ownership have not been verified",
+            "尚未核实内容和归属"
+        ),
+        ArtifactKind::SharedConfiguration => tr!(
+            language,
+            "may contain settings for another tool",
+            "可能包含其他工具的设置"
+        ),
+        ArtifactKind::ExtensionSource => tr!(
+            language,
+            "may contain code for another tool",
+            "可能包含其他工具的代码"
+        ),
+    }
+}
+
+fn blocker_text(language: Language, reason: SelectionBlocker) -> &'static str {
+    match reason {
+        SelectionBlocker::SymbolicLink => tr!(
+            language,
+            "symbolic links cannot be selected",
+            "无法勾选符号链接"
+        ),
+        SelectionBlocker::SharedReference => tr!(
+            language,
+            "a reference does not establish ownership of this file",
+            "引用无法证明文件归属"
+        ),
+        SelectionBlocker::PackageReceipt => tr!(
+            language,
+            "a receipt does not establish current ownership or installation",
+            "收据无法证明当前归属或安装状态"
+        ),
+        SelectionBlocker::AmbiguousIdentity => tr!(
+            language,
+            "the query matched multiple identities",
+            "查询匹配多个应用身份"
+        ),
+        SelectionBlocker::OutsideScope => {
+            tr!(language, "outside the cleanup scope", "超出清理范围")
+        }
+        SelectionBlocker::ProgramFound => tr!(language, "main program found", "已找到主程序"),
+        SelectionBlocker::ContainerOwnership => tr!(
+            language,
+            "container ownership could not be verified",
+            "无法核实容器归属"
+        ),
+        SelectionBlocker::ProgramIncomplete => tr!(
+            language,
+            "required main program checks incomplete",
+            "必要的主程序检查未完成"
+        ),
+        SelectionBlocker::CleanupPath => tr!(
+            language,
+            "cleanup path could not be verified",
+            "无法核实清理路径"
+        ),
+        SelectionBlocker::AppOwnership => tr!(
+            language,
+            "application ownership not established",
+            "无法核实应用归属"
+        ),
+    }
+}
+
+fn evidence(language: Language, item: &Item, report: &Report) -> Text<'static> {
     let mut lines = vec![
         Line::styled(display_path(&item.path), STRONG),
         Line::default(),
         Line::from(vec![
-            Span::styled("Type: ", STRONG),
-            Span::raw(kind_name(item.kind)),
+            Span::styled(tr!(language, "Type: ", "类型："), STRONG),
+            Span::raw(kind_name(language, item.kind)),
         ]),
         Line::from(vec![
-            Span::styled("Risk: ", STRONG),
-            Span::raw(item.kind.risk()),
+            Span::styled(tr!(language, "Risk: ", "风险："), STRONG),
+            Span::raw(risk(language, item.kind)),
         ]),
         Line::default(),
     ];
     lines.push(if let Some(reason) = item.selection_blocker(report) {
         Line::from(vec![
-            Span::styled("View only: ", STRONG),
-            Span::raw(format!("{reason}.")),
+            Span::styled(tr!(language, "View only: ", "仅供查看："), STRONG),
+            Span::raw(tr!(language, "{}.", "{}。", blocker_text(language, reason))),
         ])
     } else {
-        Line::styled("Eligible for preview.", ACCENT)
+        Line::styled(
+            tr!(language, "Eligible for preview.", "可以勾选并预览。"),
+            ACCENT,
+        )
     });
     lines.push(Line::default());
     let mut text = String::new();
     if item.file_type.is_symlink() {
-        text.push_str("Symbolic link: target not inspected.\n");
+        text.push_str(tr!(
+            language,
+            "Symbolic link: target not inspected.\n",
+            "符号链接：未检查目标。\n"
+        ));
     }
     match &item.evidence {
         Evidence::ApplicationBundle(app) => {
             let field = match &app.matched_by {
-                BundleMatch::DirectoryName => "bundle directory name",
+                BundleMatch::DirectoryName => tr!(language, "bundle directory name", "应用包目录名"),
                 BundleMatch::DisplayName => "CFBundleDisplayName",
                 BundleMatch::Name => "CFBundleName",
                 BundleMatch::Identifier => "CFBundleIdentifier",
-                BundleMatch::HomebrewCask(_) => "Homebrew cask app path",
+                BundleMatch::HomebrewCask(_) => tr!(language, "Homebrew cask app path", "Homebrew cask 应用路径"),
             };
-            text.push_str(&format!("Matched on {field}."));
+            text.push_str(&tr!(language, "Matched on {field}.", "匹配依据：{field}。", field = field));
             if let Some(metadata) = &app.metadata {
                 for (key, value) in [
                     ("CFBundleDisplayName", &metadata.display_name),
@@ -589,35 +879,49 @@ fn evidence(item: &Item, report: &Report) -> Text<'static> {
                         text.push_str(&format!("\n{key}: {}", visible(value)));
                     }
                 }
-                text.push_str(&format!(
-                    "\nMetadata: {}",
+                text.push_str(&tr!(language, "
+Metadata: {}", "
+元数据：{}",
                     display_path(&app.metadata_path())
                 ));
             }
             if let BundleMatch::HomebrewCask(record) = &app.matched_by {
-                text.push_str(&format!("\nLocal Homebrew installation record:\n{}\nHomebrew installation path: view-only.", display_path(record)));
+                text.push_str(&tr!(language, "
+Local Homebrew installation record:
+{}
+Homebrew installation path: view-only.", "
+本地 Homebrew 安装记录：
+{}
+Homebrew 安装路径仅供查看。", display_path(record)));
             }
         }
-        Evidence::PathCommand => text.push_str("Executable name matches the query in PATH."),
-        Evidence::HomebrewRecord(kind) => text.push_str(&format!(
-            "Homebrew {} installation record.\nHomebrew global location: view-only.",
+        Evidence::PathCommand => text.push_str(tr!(language, "Executable name matches the query in PATH.", "PATH 中的可执行文件名称与查询匹配。")),
+        Evidence::HomebrewRecord(kind) => text.push_str(&tr!(language, "Homebrew {} installation record.
+Homebrew global location: view-only.", "Homebrew {} 安装记录。
+Homebrew 全局位置仅供查看。",
             kind.name()
         )),
-        Evidence::HomebrewProgram(record) => text.push_str(&format!(
-            "Local Homebrew installation record:\n{}\nHomebrew global location: view-only.",
+        Evidence::HomebrewProgram(record) => text.push_str(&tr!(language, "Local Homebrew installation record:
+{}
+Homebrew global location: view-only.", "本地 Homebrew 安装记录：
+{}
+Homebrew 全局位置仅供查看。",
             display_path(record),
         )),
         Evidence::UnrecordedHomebrewCommand => text.push_str(
-            "Executable name matches the query. No local Homebrew installation record;\napplication ownership not established.\nHomebrew global location: view-only.",
+            tr!(language, "Executable name matches the query. No local Homebrew installation record;\napplication ownership not established.\nHomebrew global location: view-only.", "可执行文件名称与查询匹配。缺少本地 Homebrew 安装记录。\n无法核实应用归属。\nHomebrew 全局位置仅供查看。"),
         ),
         Evidence::PackageReceipt {
             identifier,
             matched_package_filename,
         } => {
-            text.push_str(&format!("Package ID: {}\n", visible(identifier)));
+            text.push_str(&tr!(language, "Package ID: {}
+", "包标识符：{}
+", visible(identifier)));
             if let Some(filename) = matched_package_filename {
-                text.push_str(&format!(
-                    "Matched registered installer filename: {}\n",
+                text.push_str(&tr!(language, "Matched registered installer filename: {}
+", "匹配已登记的安装包文件名：{}
+",
                     visible(filename)
                 ));
             }
@@ -627,26 +931,31 @@ fn evidence(item: &Item, report: &Report) -> Text<'static> {
             receipt,
             verified_bundle_id,
         } => {
-            text.push_str(&format!(
-                "Recorded by the registered .pkg receipt for {}.\nReceipt: {}\nThe recorded path currently exists.",
+            text.push_str(&tr!(language, "Recorded by the registered .pkg receipt for {}.
+Receipt: {}
+The recorded path currently exists.", "由 {} 的 .pkg 收据记录。
+收据：{}
+记录的路径当前存在。",
                 visible(identifier),
                 display_path(receipt),
             ));
             if let Some(bundle_id) = verified_bundle_id {
-                text.push_str(&format!(
-                    "\nVerified current Bundle ID: {}",
+                text.push_str(&tr!(language, "
+Verified current Bundle ID: {}", "
+已核实当前 Bundle ID：{}",
                     visible(bundle_id)
                 ));
             }
         }
         Evidence::FilenameMatch => {
-            text.push_str("Filename match only; application ownership not established.")
+            text.push_str(tr!(language, "Filename match only; application ownership not established.", "仅文件名匹配，无法核实应用归属。"))
         }
         Evidence::UnassignedContainer => text.push_str(
-            "Directory matches the queried Bundle ID.\nLinking it to the selected identity requires matching app metadata.",
+            tr!(language, "Directory matches the queried Bundle ID.\nLinking it to the selected identity requires matching app metadata.", "目录名与查询的 Bundle ID 匹配。\n需要匹配的应用元数据才能关联到所选应用。"),
         ),
-        Evidence::BundleIdentifierFilename { identifier, source } => text.push_str(&format!(
-            "Filename matches the local CFBundleIdentifier: {}\nMetadata: {}",
+        Evidence::BundleIdentifierFilename { identifier, source } => text.push_str(&tr!(language, "Filename matches the local CFBundleIdentifier: {}
+Metadata: {}", "文件名与本机 CFBundleIdentifier 匹配：{}
+元数据：{}",
             visible(identifier),
             display_path(source)
         )),
@@ -656,31 +965,33 @@ fn evidence(item: &Item, report: &Report) -> Text<'static> {
             app_data_root,
             ..
         } => {
-            text.push_str(&format!(
-                "Standard app-specific data path matches the registered Bundle ID: {}\nRegistration: {}",
+            text.push_str(&tr!(language, "Standard app-specific data path matches the registered Bundle ID: {}
+Registration: {}", "应用专用数据路径与已登记的 Bundle ID 匹配：{}
+登记信息：{}",
                 visible(identifier),
                 display_path(source)
             ));
             if app_data_root != &item.path {
-                text.push_str(&format!(
-                    "\nInside the app-specific path: {}",
+                text.push_str(&tr!(language, "
+Inside the app-specific path: {}", "
+位于应用专用路径内：{}",
                     display_path(app_data_root)
                 ));
             }
         }
         Evidence::AppContainer { snapshot } => {
             match snapshot {
-                Ok(_) => text.push_str("Container metadata matches the directory Bundle ID."),
-                Err(error) => text.push_str(&format!(
-                    "Container ownership could not be verified: {}",
-                    visible(&error.to_string()),
+                Ok(_) => text.push_str(tr!(language, "Container metadata matches the directory Bundle ID.", "容器元数据与目录的 Bundle ID 匹配。")),
+                Err(error) => text.push_str(&tr!(language, "Container ownership could not be verified: {}", "无法核实容器归属：{}",
+                    visible(&Diagnostic::display(language, error)),
                 )),
             }
             let metadata_path = item.path.join(CONTAINER_METADATA);
-            text.push_str(&format!("\nMetadata: {}", display_path(&metadata_path)));
+            text.push_str(&tr!(language, "
+Metadata: {}", "
+元数据：{}", display_path(&metadata_path)));
         }
-        Evidence::SharedReference { matched_term } => text.push_str(&format!(
-            "Shared reference: matched {} in file contents.",
+        Evidence::SharedReference { matched_term } => text.push_str(&tr!(language, "Shared reference: matched {} in file contents.", "共享引用：文件内容匹配 {}。",
             visible(matched_term)
         )),
     }

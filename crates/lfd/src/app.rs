@@ -6,6 +6,7 @@ use ratatui::{DefaultTerminal, widgets::ListState};
 use crate::{
     cleanup::{self, Outcome},
     discovery::{Item, Report, Search},
+    i18n::{Language, tr},
     locations::Locations,
     ui,
 };
@@ -39,7 +40,11 @@ enum ReviewAction {
     MoveToTrash,
 }
 
-pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<()> {
+pub fn run(
+    terminal: &mut DefaultTerminal,
+    locations: &Locations,
+    language: Language,
+) -> io::Result<()> {
     let mut view = View::Search;
     let mut input = String::new();
     let mut error = "";
@@ -49,9 +54,10 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
     let mut detail_scroll = 0_u16;
     loop {
         terminal.draw(|frame| match &view {
-            View::Search => ui::draw_search(frame, &input, error),
+            View::Search => ui::draw_search(frame, language, &input, error),
             View::Choose(check) => ui::draw_choices(
                 frame,
+                language,
                 input.trim(),
                 &check.matches,
                 &mut selection,
@@ -60,6 +66,7 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
             View::Results(report, mode) => match mode {
                 ResultsMode::Browse { empty_preview } => ui::draw_report(
                     frame,
+                    language,
                     input.trim(),
                     report,
                     &mut selection,
@@ -69,6 +76,7 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
                 ),
                 ResultsMode::Issues => ui::draw_issues(
                     frame,
+                    language,
                     input.trim(),
                     &report.issues,
                     &mut issue_selection,
@@ -76,12 +84,13 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
                 ),
                 ResultsMode::Review(action) => ui::draw_preview(
                     frame,
+                    language,
                     &preview_items(report, &marked),
                     matches!(action, ReviewAction::MoveToTrash),
                     detail_scroll,
                 ),
                 ResultsMode::Outcomes(outcomes) => {
-                    ui::draw_outcomes(frame, outcomes, detail_scroll)
+                    ui::draw_outcomes(frame, language, outcomes, detail_scroll)
                 }
             },
         })?;
@@ -121,9 +130,17 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
                 KeyCode::Enter => {
                     let query = input.trim();
                     if query.is_empty() {
-                        error = "Enter a non-empty application name or Bundle ID, command name, or package name or ID.";
+                        error = tr!(
+                            language,
+                            "Enter a non-empty application name or Bundle ID, command name, or package name or ID.",
+                            "请输入应用名称、Bundle ID、命令名、包名或包标识符。"
+                        );
                     } else if query.contains(['/', '\\']) || matches!(query, "." | ".." | "~") {
-                        error = "Enter a name or exact identifier, not a path.";
+                        error = tr!(
+                            language,
+                            "Enter a name or exact identifier, not a path.",
+                            "请输入名称或精确标识符。此处不接受路径。"
+                        );
                     } else {
                         let check = Search::run(locations, query);
                         view = if check.matches.len() > 1 {

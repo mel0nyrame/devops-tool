@@ -18,6 +18,19 @@ cargo run --locked --offline -p lfd
 - **残留候选**（Leftover candidates）：在已检查位置未找到匹配的主程序。这不能证明应用已卸载，也不能证明文件可以安全移除。
 - **可能匹配**（Possible matches）：未找到匹配的主程序，但一项必要的主程序检查未完成。与主程序无关的用户数据位置读取失败，不会使主程序检查不完整。
 
+## 界面语言
+
+终端界面支持英文和简体中文。为单次运行指定语言：
+
+```sh
+LFD_LANG=zh-CN cargo run --locked --offline -p lfd
+LFD_LANG=en cargo run --locked --offline -p lfd
+```
+
+优先使用受支持的 `LFD_LANG` 值。否则，`lfd` 依次读取 `LC_ALL`、`LC_MESSAGES` 和 `LANG`，采用第一个非空值。例如，`zh_CN.UTF-8`、`zh-SG` 和 `zh-Hans` 会启用简体中文。该值缺失或不受支持时使用英文。系统诊断细节可能使用 macOS 提供的语言。
+
+参见[终端界面语言决策](../../docs/adr/2026-11-29-lfd-terminal-language.zh.md)。
+
 ## 查找范围：主程序与路径名称
 
 | 检查位置 | `lfd` 检查内容 |
