@@ -414,12 +414,27 @@ impl Search {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ProgramCheck {
+    main_program: MainProgram,
+    matched_check_incomplete: bool,
+    unassigned_check_incomplete: bool,
+}
+
 // A display identity can narrow discovery, but must not hide checks from cleanup.
 pub fn check_container_program(
     locations: &Locations,
     query: &str,
     report_issues: &mut Vec<CheckIssue>,
 ) -> MainProgram {
+    inspect_container_program(locations, query, report_issues).main_program
+}
+
+fn inspect_container_program(
+    locations: &Locations,
+    query: &str,
+    report_issues: &mut Vec<CheckIssue>,
+) -> ProgramCheck {
     let mut issues = Vec::new();
     let applications = find_applications(locations, query, true, &mut issues);
     let mut path_dirs = path_command_dirs(locations, &mut issues);
@@ -436,8 +451,14 @@ pub fn check_container_program(
             path_dirs.push(directory);
         }
     }
+    let mut unassigned_check_incomplete = !issues.is_empty();
+    let before_commands = issues.len();
     let commands = check_path_commands(&path_dirs, query, &mut issues);
+    let mut matched_check_incomplete = issues.len() != before_commands;
+    let before_brew = issues.len();
     let brew = homebrew::find_packages(locations, query, true, &mut issues);
+    matched_check_incomplete |= brew.matched_issue_count != 0;
+    unassigned_check_incomplete |= issues.len() - before_brew > brew.matched_issue_count;
     let mut check = MainProgram::from_check(
         !applications.is_empty()
             || !commands.is_empty()
@@ -445,9 +466,15 @@ pub fn check_container_program(
             || brew.packages.iter().any(|package| package.program_found),
         brew.packages.iter().any(|package| package.check_incomplete),
     );
-    for receipt in receipt::find(locations, query, &mut issues) {
+    let before_receipts = issues.len();
+    let receipts = receipt::find(locations, query, &mut issues);
+    unassigned_check_incomplete |= issues.len() != before_receipts;
+    for receipt in receipts {
+        let before_inspection = issues.len();
         let inspection = receipt.inspect(locations, &[], &path_dirs, &mut issues);
+        matched_check_incomplete |= issues.len() != before_inspection;
         if let Some(program_check) = inspection.program_check {
+            matched_check_incomplete |= matches!(program_check, MainProgram::Incomplete);
             check = check.including(program_check);
         }
     }
@@ -461,7 +488,11 @@ pub fn check_container_program(
             report_issues.push(issue);
         }
     }
-    check
+    ProgramCheck {
+        main_program: check,
+        matched_check_incomplete,
+        unassigned_check_incomplete,
+    }
 }
 
 fn find_path_commands(

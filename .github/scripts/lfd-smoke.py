@@ -910,6 +910,30 @@ class ReadOnlySearchTests(IsolatedTests):
         session.expect("No matching items")
         session.quit(b"\x1b")
 
+    def test_fuzzy_search_matches_dotted_names_but_not_identifier_keys(self):
+        make_app(self.root / "Applications", "Node.js.app", "Node runtime", "org.lfd.node")
+        library = self.home / "Library"
+        logs = library / "Logs"
+        logs.mkdir(parents=True)
+        for name in ["SomeApp.log", "SomeApp.2024-11-30.log"]:
+            (logs / name).touch()
+        (library / "Caches/SomeApp.d").mkdir(parents=True)
+        (library / "Caches/org.lfd.someapp").mkdir()
+        (library / "Preferences").mkdir()
+        (library / "Preferences/org.lfd.someapp.plist").touch()
+        session = self.start()
+        session.send(b"node.js" + self.F3)
+        session.expect("Node.js.app")
+        session.expect("Matched on bundle directory name")
+        session.send(b"b")
+        session.expect("Find an application")
+        session.send(b"\x7f" * 7 + b"SomeApp" + self.F3)
+        session.expect(r"Fuzzy matches  /  SomeApp")
+        for name in ["SomeApp.log", "SomeApp.2024-11-30.log", "SomeApp.d"]:
+            session.expect(re.escape(name))
+        self.assertNotIn("org.lfd.someapp", session.screen.text())
+        session.quit()
+
     def test_read_only_shortcuts_and_results_are_localized_in_a_narrow_terminal(self):
         make_app(self.root / "Applications", "Editor.app", "Visual Studio Code", "org.lfd.editor")
         (self.home / "Library/Logs/org.lfd.missing").mkdir(parents=True)
@@ -944,8 +968,8 @@ class ReadOnlySearchTests(IsolatedTests):
         cask_receipt.write_text(json.dumps({"source": {"version": "1.0"}, "uninstall_artifacts": [
             {"uninstall": [{"quit": found[2]}]}, {"app": [staged.name]},
         ]}))
-        receipt = make_receipt(self.root, found[3], "Editor installer")
-        make_receipt_bom(receipt, ["usr/local/bin/" + found[1]])
+        receipt = make_receipt(self.root, found[3], "Editor installer", "/usr/local/bin")
+        make_receipt_bom(receipt, [found[1]])
         for identifier in found:
             (library / "Caches" / identifier).mkdir(parents=True, exist_ok=True)
         (library / "Caches/Plain Name/org.lfd.nested").mkdir(parents=True)
@@ -959,6 +983,7 @@ class ReadOnlySearchTests(IsolatedTests):
         session = self.start()
         session.send(self.F2)
         session.expect("Unqueried leftover scan")
+        session.expect("Scanning", terminal=True)
         session.expect("Leftover candidate")
         session.expect(re.escape(str(cache)))
         session.expect(saved.name)
@@ -978,7 +1003,8 @@ class ReadOnlySearchTests(IsolatedTests):
         session = self.start()
         session.send(self.F2)
         session.expect("Possible match")
-        session.expect("Required main program checks could not be completed")
+        session.expect("A check linked to this Bundle ID could not be completed")
+        self.assertNotIn("Some failed checks could not be tied to a Bundle ID", session.screen.text())
         session.expect("i Check issues")
         session.send(b"i")
         session.expect("Could not check")
@@ -987,6 +1013,27 @@ class ReadOnlySearchTests(IsolatedTests):
         session.send(b"b")
         session.expect("Application name or Bundle ID")
         session.quit(b"\x1b")
+
+    def test_scan_distinguishes_unassigned_failures_from_matching_receipt_failures(self):
+        library = self.home / "Library"
+        for identifier in ["org.lfd.other", "org.lfd.receipt"]:
+            (library / "Logs" / identifier).mkdir(parents=True, exist_ok=True)
+        applications = self.root / "Applications"
+        applications.mkdir()
+        (applications / "Unknown.app").symlink_to(applications / "Missing.app")
+        make_receipt(self.root, "org.lfd.receipt", "Broken installer")
+
+        session = self.start()
+        session.send(self.F2)
+        session.expect("Name suggests Bundle ID: org.lfd.other")
+        session.expect("Possible match")
+        session.expect("Some failed checks could not be tied to a Bundle ID")
+        self.assertNotIn("A check linked to this Bundle ID", session.screen.text())
+        session.send(b"\x1b[B")
+        session.expect("Name suggests Bundle ID: org.lfd.receipt")
+        session.expect("A check linked to this Bundle ID could not be completed")
+        session.expect("Some failed checks could not be tied to a Bundle ID")
+        session.quit()
 
     def test_scan_reports_a_failed_data_root_without_downgrading_other_ids(self):
         library = self.home / "Library"

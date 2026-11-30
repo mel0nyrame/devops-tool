@@ -1,18 +1,28 @@
-use std::{collections::BTreeMap, fs};
+use std::{
+    collections::BTreeMap,
+    fs,
+    time::{Duration, Instant},
+};
 
 use super::{
     ArtifactKind, CACHES, CheckIssue, CheckSource, Evidence, Item, LOGS, MainProgram, SAVED_STATE,
-    SAVED_STATE_SUFFIX, check_container_program, entries, looks_like_bundle_id,
+    SAVED_STATE_SUFFIX, entries, inspect_container_program, looks_like_bundle_id,
     match_application_name, matching_applications, open_entries, user_data_dirs,
 };
 use crate::locations::Locations;
 
 const MAX_DATA_ENTRIES: usize = 2_000;
 const MAX_IDENTIFIERS: usize = 50;
+const SCAN_BUDGET: Duration = Duration::from_secs(3);
+
+pub enum ScanLimit {
+    Count,
+    Time,
+}
 
 pub enum Mode {
     Fuzzy { query: String },
-    Leftovers { limit_reached: bool },
+    Leftovers { limit: Option<ScanLimit> },
 }
 
 pub struct Report {
@@ -38,12 +48,14 @@ pub struct Match {
 pub struct ScanEvidence {
     pub identifier: String,
     pub main_program: MainProgram,
+    pub matched_check_incomplete: bool,
+    pub unassigned_check_incomplete: bool,
 }
 
 pub fn fuzzy(locations: &Locations, query: &str) -> Report {
     let mut issues = Vec::new();
     let term = query.to_lowercase();
-    let contains = |name: &str| !looks_like_bundle_id(name) && name.to_lowercase().contains(&term);
+    let contains = |name: &str| name.to_lowercase().contains(&term);
     let apps = matching_applications(locations, false, &mut issues, |stem, metadata| {
         match_application_name(stem, metadata, contains)
     });
@@ -65,10 +77,16 @@ pub fn fuzzy(locations: &Locations, query: &str) -> Report {
             if contains(stem)
                 && let Some(item) = data_item(entry, dir.kind, &mut issues)
             {
-                matches.push(Match {
-                    item,
-                    scan_evidence: None,
-                });
+                // Filters likely ID keys, not ordinary dotted filenames or app names.
+                let identifier_key = (stem != name || !item.file_type.is_file())
+                    && stem.splitn(3, '.').count() == 3
+                    && looks_like_bundle_id(stem);
+                if !identifier_key {
+                    matches.push(Match {
+                        item,
+                        scan_evidence: None,
+                    });
+                }
             }
         }
     }
@@ -82,15 +100,24 @@ pub fn fuzzy(locations: &Locations, query: &str) -> Report {
 }
 
 pub fn scan(locations: &Locations) -> Report {
+    let started = Instant::now();
+    scan_until(locations, || started.elapsed() >= SCAN_BUDGET)
+}
+
+fn scan_until(locations: &Locations, mut budget_expired: impl FnMut() -> bool) -> Report {
     let mut issues = Vec::new();
     let mut seen = 0;
-    let mut limit_reached = false;
+    let mut limit = None;
     let mut candidates: BTreeMap<String, Vec<Item>> = BTreeMap::new();
     'roots: for (relative, kind, suffix) in [
         (CACHES, ArtifactKind::Cache, None),
         (LOGS, ArtifactKind::Logs, None),
         (SAVED_STATE, ArtifactKind::State, Some(SAVED_STATE_SUFFIX)),
     ] {
+        if budget_expired() {
+            limit = Some(ScanLimit::Time);
+            break;
+        }
         let path = locations.home.join(relative);
         let Some(entries) = open_entries(&path, CheckSource::UserData, &mut issues) else {
             continue;
@@ -98,7 +125,11 @@ pub fn scan(locations: &Locations) -> Report {
         for entry in entries {
             // One lookahead distinguishes an exhausted budget from an exhausted directory.
             if seen == MAX_DATA_ENTRIES {
-                limit_reached = true;
+                limit = Some(ScanLimit::Count);
+                break 'roots;
+            }
+            if budget_expired() {
+                limit = Some(ScanLimit::Time);
                 break 'roots;
             }
             seen += 1;
@@ -129,25 +160,75 @@ pub fn scan(locations: &Locations) -> Report {
             }
         }
     }
-    limit_reached |= candidates.len() > MAX_IDENTIFIERS;
+    if candidates.len() > MAX_IDENTIFIERS {
+        limit.get_or_insert(ScanLimit::Count);
+    }
     let mut matches = Vec::new();
     for (identifier, items) in candidates.into_iter().take(MAX_IDENTIFIERS) {
-        let main_program = check_container_program(locations, &identifier, &mut issues);
-        if matches!(main_program, MainProgram::Found) {
+        if budget_expired() {
+            limit = Some(ScanLimit::Time);
+            break;
+        }
+        let check = inspect_container_program(locations, &identifier, &mut issues);
+        if matches!(check.main_program, MainProgram::Found) {
             continue;
         }
         matches.extend(items.into_iter().map(|item| Match {
             item,
             scan_evidence: Some(ScanEvidence {
                 identifier: identifier.clone(),
-                main_program,
+                main_program: check.main_program,
+                matched_check_incomplete: check.matched_check_incomplete,
+                unassigned_check_incomplete: check.unassigned_check_incomplete,
             }),
         }));
     }
     Report {
-        mode: Mode::Leftovers { limit_reached },
+        mode: Mode::Leftovers { limit },
         matches,
         issues,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_budget_omits_identifiers_not_yet_checked() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::path::PathBuf::from(format!(
+            "/private/tmp/lfd-scan-budget-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let fixture = Fixture(root);
+        let locations = Locations {
+            home: fixture.0.join("home"),
+            system_root: fixture.0.clone(),
+        };
+        fs::create_dir_all(locations.home.join(CACHES).join("org.lfd.budget")).unwrap();
+
+        // Allow data enumeration but run out of time before the first program check.
+        let mut expired = [false, false, false, false, true].into_iter();
+        let report = scan_until(&locations, || expired.next().unwrap());
+        assert!(matches!(
+            report.mode,
+            Mode::Leftovers {
+                limit: Some(ScanLimit::Time)
+            }
+        ));
+        assert!(report.matches.is_empty());
+        assert!(report.issues.is_empty());
     }
 }
 

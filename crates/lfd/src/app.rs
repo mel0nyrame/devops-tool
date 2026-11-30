@@ -141,7 +141,10 @@ pub fn run(
                     input.pop();
                     error = "";
                 }
-                KeyCode::F(2) => view = View::ReadOnly(read_only::scan(locations), false),
+                KeyCode::F(2) => {
+                    terminal.draw(|frame| ui::draw_scanning(frame, language))?;
+                    view = View::ReadOnly(read_only::scan(locations), false);
+                }
                 KeyCode::Enter | KeyCode::F(3) => {
                     let query = input.trim();
                     let fuzzy = key.code == KeyCode::F(3);

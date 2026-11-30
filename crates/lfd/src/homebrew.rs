@@ -72,6 +72,7 @@ struct PackageScan {
 pub struct HomebrewMatches {
     pub packages: Vec<HomebrewPackage>,
     pub unrecorded_commands: Vec<Item>,
+    pub matched_issue_count: usize,
 }
 
 pub fn find_packages(
@@ -107,6 +108,7 @@ pub fn find_packages(
                     .unrecorded_commands
                     .append(&mut scan.unrecorded_commands);
                 if !scan.records.is_empty() {
+                    matches.matched_issue_count += issues.len() - before;
                     let program_found = !scan.programs.is_empty();
                     scan.programs.append(&mut scan.records);
                     matches.packages.push(HomebrewPackage {

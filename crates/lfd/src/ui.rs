@@ -389,6 +389,14 @@ pub fn draw_report(
     frame.render_widget(Paragraph::new(controls).wrap(Wrap { trim: true }), footer);
 }
 
+pub fn draw_scanning(frame: &mut Frame, language: Language) {
+    let body = screen(frame, tr!(language, "Leftover scan", "残留扫描"), "", &[]);
+    frame.render_widget(
+        Paragraph::new(tr!(language, "Scanning for leftovers…", "正在扫描残留……")),
+        body,
+    );
+}
+
 pub fn draw_read_only(
     frame: &mut Frame,
     language: Language,
@@ -396,33 +404,34 @@ pub fn draw_read_only(
     selection: &mut ListState,
     scroll: u16,
 ) {
+    let data_issue = matches!(report.mode, read_only::Mode::Leftovers { .. })
+        && report
+            .issues
+            .iter()
+            .any(|issue| issue.source == CheckSource::UserData);
     let (title, status) = match &report.mode {
         read_only::Mode::Fuzzy { .. } => (
             tr!(language, "Fuzzy matches", "模糊匹配"),
             tr!(language, "Read-only results.", "结果仅供查看。"),
         ),
-        read_only::Mode::Leftovers { limit_reached } => {
-            let data_issue = report
-                .issues
-                .iter()
-                .any(|issue| issue.source == CheckSource::UserData);
-            let status = match (*limit_reached, data_issue) {
-                (true, true) => tr!(
+        read_only::Mode::Leftovers { limit } => {
+            let status = match limit {
+                Some(read_only::ScanLimit::Time) => tr!(
                     language,
-                    "Scan incomplete: scan limit reached and some data entries could not be checked.",
-                    "扫描未完成：已达到扫描上限，且部分数据条目无法检查。"
+                    "Scan incomplete: time budget reached.",
+                    "扫描未完成：已达到时间预算。"
                 ),
-                (true, false) => tr!(
+                Some(read_only::ScanLimit::Count) => tr!(
                     language,
                     "Scan incomplete: scan limit reached.",
                     "扫描未完成：已达到扫描上限。"
                 ),
-                (false, true) => tr!(
+                None if data_issue => tr!(
                     language,
                     "Scan incomplete: some data entries could not be checked.",
                     "扫描未完成：部分数据条目无法检查。"
                 ),
-                (false, false) => tr!(
+                None => tr!(
                     language,
                     "Read-only results. These do not prove uninstallation.",
                     "结果仅供查看。未找到主程序不等于应用已卸载。"
@@ -447,6 +456,16 @@ pub fn draw_read_only(
     ]);
     let body = screen(frame, title, report.query(), &keys);
     let mut summary = vec![Line::from(status)];
+    if data_issue && matches!(report.mode, read_only::Mode::Leftovers { limit: Some(_) }) {
+        summary.push(Line::styled(
+            tr!(
+                language,
+                "Some data entries could not be checked.",
+                "部分数据条目无法检查。"
+            ),
+            WARNING,
+        ));
+    }
     if !report.issues.is_empty() {
         summary.push(Line::styled(
             tr!(
@@ -509,29 +528,39 @@ pub fn draw_read_only(
         Some(tr!(language, "read-only search result", "只读查找结果")),
     );
     match &entry.scan_evidence {
-        Some(scan) => details.lines.extend([
-            Line::default(),
-            Line::styled(scan_status(language, scan.main_program), WARNING),
-            Line::from(tr!(
-                language,
-                "Name suggests Bundle ID: {}",
-                "名称提供的 Bundle ID 线索：{}",
-                visible(&scan.identifier)
-            )),
-            Line::from(if matches!(scan.main_program, MainProgram::Incomplete) {
-                tr!(
+        Some(scan) => {
+            details.lines.extend([
+                Line::default(),
+                Line::styled(scan_status(language, scan.main_program), WARNING),
+                Line::from(tr!(
                     language,
-                    "Required main program checks could not be completed.",
-                    "必要的主程序检查未完成。"
-                )
-            } else {
-                tr!(
+                    "Name suggests Bundle ID: {}",
+                    "名称提供的 Bundle ID 线索：{}",
+                    visible(&scan.identifier)
+                )),
+            ]);
+            if matches!(scan.main_program, MainProgram::NotFound) {
+                details.lines.push(Line::from(tr!(
                     language,
                     "Main program not found in the checked locations.",
                     "在已检查的位置未找到主程序。"
-                )
-            }),
-        ]),
+                )));
+            }
+            if scan.matched_check_incomplete {
+                details.lines.push(Line::from(tr!(
+                    language,
+                    "A check linked to this Bundle ID could not be completed.",
+                    "与此 Bundle ID 关联的一项检查未完成。"
+                )));
+            }
+            if scan.unassigned_check_incomplete {
+                details.lines.push(Line::from(tr!(
+                    language,
+                    "Some failed checks could not be tied to a Bundle ID.",
+                    "部分检查失败，且无法确定这些检查对应的 Bundle ID。"
+                )));
+            }
+        }
         None => details.lines.push(Line::from(tr!(
             language,
             "Name contains the search term (case-insensitive).",
