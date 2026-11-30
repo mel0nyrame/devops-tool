@@ -15,7 +15,7 @@
 
 ### Design and delivery
 
-Read the [design and delivery checkpoints](docs/agents/design-delivery.md) before a design interview or the first push to a new remote.
+Read the [design and delivery checkpoints](docs/agents/design-delivery.md) before a design interview, creating a feature worktree, pushing a PR branch, or pushing to a new remote.
 
 ### Issue tracker
 

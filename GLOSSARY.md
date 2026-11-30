@@ -34,6 +34,13 @@ _Avoid_: Confirmed leftover, cleanup target
 **Related item**:
 An item with evidence of a link to an application whose main program was found.
 
+**Possible match**:
+An item with evidence of a link to an application whose main program was not found, but for which a required main-program check could not be completed.
+
+**Unqueried leftover scan**:
+A read-only inspection that starts from existing data entries rather than from a user-supplied application name or identifier.
+_Avoid_: Orphan cleanup
+
 ### Distribution
 
 **Suite package**:

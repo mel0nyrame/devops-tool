@@ -15,7 +15,7 @@ use crate::{
     cleanup::{CONTAINER_METADATA, MoveResult, Outcome},
     discovery::{
         ArtifactKind, BundleMatch, CheckIssue, CheckSource, Evidence, Identity, Item, MainProgram,
-        Report, SelectionBlocker,
+        Report, SelectionBlocker, read_only,
     },
     i18n::{Diagnostic, Language, tr},
 };
@@ -35,7 +35,9 @@ pub fn draw_search(frame: &mut Frame, language: Language, input: &str, error: &s
         tr!(language, "Search", "查找"),
         "",
         &[
-            ("Enter", tr!(language, "Search", "查找")),
+            ("Enter", tr!(language, "Exact search", "精确查询")),
+            ("F2", tr!(language, "Scan for leftovers", "扫描残留")),
+            ("F3", tr!(language, "Fuzzy search", "模糊搜索")),
             ("Esc", tr!(language, "Quit", "退出")),
         ],
     );
@@ -351,7 +353,12 @@ pub fn draw_report(
         );
         frame.render_widget(
             panel(
-                evidence(language, item, report),
+                evidence(
+                    language,
+                    item,
+                    item.selection_blocker(report)
+                        .map(|reason| blocker_text(language, reason)),
+                ),
                 tr!(language, "Evidence", "证据"),
                 scroll,
             ),
@@ -380,6 +387,198 @@ pub fn draw_report(
         ));
     }
     frame.render_widget(Paragraph::new(controls).wrap(Wrap { trim: true }), footer);
+}
+
+pub fn draw_scanning(frame: &mut Frame, language: Language) {
+    let body = screen(frame, tr!(language, "Leftover scan", "残留扫描"), "", &[]);
+    frame.render_widget(
+        Paragraph::new(tr!(language, "Scanning for leftovers…", "正在扫描残留……")),
+        body,
+    );
+}
+
+pub fn draw_read_only(
+    frame: &mut Frame,
+    language: Language,
+    report: &read_only::Report,
+    selection: &mut ListState,
+    scroll: u16,
+) {
+    let data_issue = matches!(report.mode, read_only::Mode::Leftovers { .. })
+        && report
+            .issues
+            .iter()
+            .any(|issue| issue.source == CheckSource::UserData);
+    let (title, status) = match &report.mode {
+        read_only::Mode::Fuzzy { .. } => (
+            tr!(language, "Fuzzy matches", "模糊匹配"),
+            tr!(language, "Read-only results.", "结果仅供查看。"),
+        ),
+        read_only::Mode::Leftovers { limit } => {
+            let status = match limit {
+                Some(read_only::ScanLimit::Time) => tr!(
+                    language,
+                    "Scan incomplete: time budget reached.",
+                    "扫描未完成：已达到时间预算。"
+                ),
+                Some(read_only::ScanLimit::Count) => tr!(
+                    language,
+                    "Scan incomplete: scan limit reached.",
+                    "扫描未完成：已达到扫描上限。"
+                ),
+                None if data_issue => tr!(
+                    language,
+                    "Scan incomplete: some data entries could not be checked.",
+                    "扫描未完成：部分数据条目无法检查。"
+                ),
+                None => tr!(
+                    language,
+                    "Read-only results. These do not prove uninstallation.",
+                    "结果仅供查看。未找到主程序不等于应用已卸载。"
+                ),
+            };
+            (
+                tr!(language, "Unqueried leftover scan", "无查询残留扫描"),
+                status,
+            )
+        }
+    };
+    let mut keys = vec![
+        ("↑/↓", tr!(language, "Browse", "浏览")),
+        ("PgUp/PgDn", tr!(language, "Evidence", "证据")),
+    ];
+    if !report.issues.is_empty() {
+        keys.push(("i", tr!(language, "Check issues", "检查问题")));
+    }
+    keys.extend([
+        ("b", tr!(language, "Search prompt", "返回输入页")),
+        ("q / Esc", tr!(language, "Quit", "退出")),
+    ]);
+    let body = screen(frame, title, report.query(), &keys);
+    let mut summary = vec![Line::from(status)];
+    if data_issue && matches!(report.mode, read_only::Mode::Leftovers { limit: Some(_) }) {
+        summary.push(Line::styled(
+            tr!(
+                language,
+                "Some data entries could not be checked.",
+                "部分数据条目无法检查。"
+            ),
+            WARNING,
+        ));
+    }
+    if !report.issues.is_empty() {
+        summary.push(Line::styled(
+            tr!(
+                language,
+                "Uncheckable locations: {}",
+                "无法检查的位置：{}",
+                report.issues.len()
+            ),
+            WARNING,
+        ));
+    }
+    let [header, main] = Layout::vertical([
+        Constraint::Length(summary.len() as u16 + u16::from(body.width < 86)),
+        Constraint::Min(0),
+    ])
+    .areas(body);
+    frame.render_widget(Paragraph::new(summary).wrap(Wrap { trim: true }), header);
+
+    let Some(entry) = selection
+        .selected()
+        .and_then(|index| report.matches.get(index))
+    else {
+        frame.render_widget(
+            panel(
+                tr!(language, "No matching items.", "没有匹配项。"),
+                tr!(language, "Matches", "匹配项"),
+                0,
+            ),
+            main,
+        );
+        return;
+    };
+    let [left, right] = browser(main, 32);
+    let rows = report.matches.iter().map(|entry| {
+        let name = visible(
+            &entry
+                .item
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy(),
+        );
+        let description = match &entry.scan_evidence {
+            Some(scan) => scan_status(language, scan.main_program),
+            None => kind_name(language, entry.item.kind),
+        };
+        ListItem::new(Text::from(vec![
+            Line::from(name),
+            Line::styled(description, MUTED),
+        ]))
+    });
+    frame.render_stateful_widget(
+        list(rows, tr!(language, "Matches", "匹配项")),
+        left,
+        selection,
+    );
+    let mut details = evidence(
+        language,
+        &entry.item,
+        Some(tr!(language, "read-only search result", "只读查找结果")),
+    );
+    match &entry.scan_evidence {
+        Some(scan) => {
+            details.lines.extend([
+                Line::default(),
+                Line::styled(scan_status(language, scan.main_program), WARNING),
+                Line::from(tr!(
+                    language,
+                    "Name suggests Bundle ID: {}",
+                    "名称提供的 Bundle ID 线索：{}",
+                    visible(&scan.identifier)
+                )),
+            ]);
+            if matches!(scan.main_program, MainProgram::NotFound) {
+                details.lines.push(Line::from(tr!(
+                    language,
+                    "Main program not found in the checked locations.",
+                    "在已检查的位置未找到主程序。"
+                )));
+            }
+            if scan.matched_check_incomplete {
+                details.lines.push(Line::from(tr!(
+                    language,
+                    "A check linked to this Bundle ID could not be completed.",
+                    "与此 Bundle ID 关联的一项检查未完成。"
+                )));
+            }
+            if scan.unassigned_check_incomplete {
+                details.lines.push(Line::from(tr!(
+                    language,
+                    "Some failed checks could not be tied to a Bundle ID.",
+                    "部分检查失败，且无法确定这些检查对应的 Bundle ID。"
+                )));
+            }
+        }
+        None => details.lines.push(Line::from(tr!(
+            language,
+            "Name contains the search term (case-insensitive).",
+            "名称包含输入的片段，不区分大小写。"
+        ))),
+    }
+    frame.render_widget(
+        panel(details, tr!(language, "Evidence", "证据"), scroll),
+        right,
+    );
+}
+
+fn scan_status(language: Language, program: MainProgram) -> &'static str {
+    match program {
+        MainProgram::Found => tr!(language, "Main program found", "已找到主程序"),
+        MainProgram::NotFound => tr!(language, "Leftover candidate", "残留候选"),
+        MainProgram::Incomplete => tr!(language, "Possible match", "可能匹配"),
+    }
 }
 
 pub fn draw_preview(
@@ -526,17 +725,22 @@ pub fn draw_issues(
     issues: &[CheckIssue],
     selection: &mut ListState,
     scroll: u16,
+    from_read_only: bool,
 ) {
+    let mut keys = vec![
+        ("↑/↓", tr!(language, "Browse", "浏览")),
+        ("PgUp/PgDn", tr!(language, "Details", "详情")),
+        ("i", tr!(language, "Results", "结果")),
+    ];
+    if from_read_only {
+        keys.push(("b", tr!(language, "Search prompt", "返回输入页")));
+    }
+    keys.push(("q / Esc", tr!(language, "Quit", "退出")));
     let body = screen(
         frame,
         tr!(language, "Uncheckable locations", "无法检查的位置"),
         query,
-        &[
-            ("↑/↓", tr!(language, "Browse", "浏览")),
-            ("PgUp/PgDn", tr!(language, "Details", "详情")),
-            ("i", tr!(language, "Results", "结果")),
-            ("q / Esc", tr!(language, "Quit", "退出")),
-        ],
+        &keys,
     );
     let [left, right] = browser(body, 29);
     let rows = issues
@@ -825,7 +1029,7 @@ fn blocker_text(language: Language, reason: SelectionBlocker) -> &'static str {
     }
 }
 
-fn evidence(language: Language, item: &Item, report: &Report) -> Text<'static> {
+fn evidence(language: Language, item: &Item, blocker: Option<&str>) -> Text<'static> {
     let mut lines = vec![
         Line::styled(display_path(&item.path), STRONG),
         Line::default(),
@@ -839,10 +1043,10 @@ fn evidence(language: Language, item: &Item, report: &Report) -> Text<'static> {
         ]),
         Line::default(),
     ];
-    lines.push(if let Some(reason) = item.selection_blocker(report) {
+    lines.push(if let Some(reason) = blocker {
         Line::from(vec![
             Span::styled(tr!(language, "View only: ", "仅供查看："), STRONG),
-            Span::raw(tr!(language, "{}.", "{}。", blocker_text(language, reason))),
+            Span::raw(tr!(language, "{}.", "{}。", reason)),
         ])
     } else {
         Line::styled(

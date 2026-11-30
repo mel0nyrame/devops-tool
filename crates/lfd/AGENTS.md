@@ -3,6 +3,8 @@
 ## lfd guidance
 
 - **Behavior:** Read the [tool README](README.md) and the [macOS uninstall leftover ADR](../../docs/adr/2026-11-28-macos-uninstall-leftovers.md). Use isolated files and synthetic evidence for PTY tests. Never clean up existing applications or user data.
+- **Format:** For `lfd` changes, check formatting with `cargo fmt -p lfd -- --check`. To fix formatting, run `cargo fmt -p lfd` and check the changed paths with `git diff --name-only`.
+- **Terminal UI:** Before changing interface text, diagnostics, or shortcuts, read the [terminal language ADR](../../docs/adr/2026-11-29-lfd-terminal-language.md). For shortcut changes, use the native PTY smoke script to verify the keys and their labels in both languages in a narrow terminal (64 columns).
 - **Native smoke check:** From the workspace root on macOS, run:
   ```sh
   cargo build --locked --offline -p lfd

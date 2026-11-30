@@ -35,6 +35,10 @@ The maintainer also selected these discovery and cleanup rules:
 
 Some applications keep data in a hidden directory directly under the home directory. For an unambiguous name query, `lfd` checks the single corresponding `~/.<name>` directory without listing the home directory or opening the matching directory. The match is view-only filename evidence. This keeps the check bounded to the application name and avoids inspecting its data.
 
+Provide two read-only entry points in addition to exact lookup. An [unqueried leftover scan](../../GLOSSARY.md#uninstall-leftover-inspection) starts from names in the cache, log, and saved application state directories. It checks each distinct Bundle ID using the existing main-program checks, not just an application bundle listing. When no main program is found, a required check failure is a possible match, not a leftover candidate. Distinguish failures linked to an ID from failures that could not be assigned to it. Limit the scan by entry count, identifier count, and elapsed time between checks, and identify incomplete scans. Do not include containers or infer ownership from an entry name or age.
+
+Fuzzy search uses case-insensitive, consecutive fragments of names. It does not search identifier fields or infer a program's status. A dot in an ordinary name is not itself evidence of an identifier. Both entry points are for inspection only; they cannot select paths or enter cleanup review. Keeping them separate preserves exact lookup semantics and prevents a broad or tentative match from being treated as cleanup evidence.
+
 The [tool README](../../crates/lfd/README.md) lists the discovery roots, reference sources, and cleanup roots. The command name does not select a distribution package name.
 
 ## Alternatives

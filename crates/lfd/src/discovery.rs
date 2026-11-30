@@ -1,5 +1,5 @@
+pub mod read_only;
 use crate::i18n::diagnostic;
-
 mod references;
 
 use std::{
@@ -414,12 +414,27 @@ impl Search {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ProgramCheck {
+    main_program: MainProgram,
+    matched_check_incomplete: bool,
+    unassigned_check_incomplete: bool,
+}
+
 // A display identity can narrow discovery, but must not hide checks from cleanup.
 pub fn check_container_program(
     locations: &Locations,
     query: &str,
     report_issues: &mut Vec<CheckIssue>,
 ) -> MainProgram {
+    inspect_container_program(locations, query, report_issues).main_program
+}
+
+fn inspect_container_program(
+    locations: &Locations,
+    query: &str,
+    report_issues: &mut Vec<CheckIssue>,
+) -> ProgramCheck {
     let mut issues = Vec::new();
     let applications = find_applications(locations, query, true, &mut issues);
     let mut path_dirs = path_command_dirs(locations, &mut issues);
@@ -436,8 +451,14 @@ pub fn check_container_program(
             path_dirs.push(directory);
         }
     }
+    let mut unassigned_check_incomplete = !issues.is_empty();
+    let before_commands = issues.len();
     let commands = check_path_commands(&path_dirs, query, &mut issues);
+    let mut matched_check_incomplete = issues.len() != before_commands;
+    let before_brew = issues.len();
     let brew = homebrew::find_packages(locations, query, true, &mut issues);
+    matched_check_incomplete |= brew.matched_issue_count != 0;
+    unassigned_check_incomplete |= issues.len() - before_brew > brew.matched_issue_count;
     let mut check = MainProgram::from_check(
         !applications.is_empty()
             || !commands.is_empty()
@@ -445,9 +466,15 @@ pub fn check_container_program(
             || brew.packages.iter().any(|package| package.program_found),
         brew.packages.iter().any(|package| package.check_incomplete),
     );
-    for receipt in receipt::find(locations, query, &mut issues) {
+    let before_receipts = issues.len();
+    let receipts = receipt::find(locations, query, &mut issues);
+    unassigned_check_incomplete |= issues.len() != before_receipts;
+    for receipt in receipts {
+        let before_inspection = issues.len();
         let inspection = receipt.inspect(locations, &[], &path_dirs, &mut issues);
+        matched_check_incomplete |= issues.len() != before_inspection;
         if let Some(program_check) = inspection.program_check {
+            matched_check_incomplete |= matches!(program_check, MainProgram::Incomplete);
             check = check.including(program_check);
         }
     }
@@ -461,7 +488,11 @@ pub fn check_container_program(
             report_issues.push(issue);
         }
     }
-    check
+    ProgramCheck {
+        main_program: check,
+        matched_check_incomplete,
+        unassigned_check_incomplete,
+    }
 }
 
 fn find_path_commands(
@@ -548,6 +579,41 @@ fn find_applications(
     require_identifier: bool,
     issues: &mut Vec<CheckIssue>,
 ) -> Vec<Application> {
+    matching_applications(locations, require_identifier, issues, |stem, metadata| {
+        if metadata.and_then(|value| value.identifier.as_deref()) == Some(query) {
+            Some(BundleMatch::Identifier)
+        } else {
+            match_application_name(stem, metadata, |name| same_name(name, query))
+        }
+    })
+}
+
+fn match_application_name(
+    stem: Option<&str>,
+    metadata: Option<&BundleMetadata>,
+    matches: impl Fn(&str) -> bool,
+) -> Option<BundleMatch> {
+    [
+        (
+            metadata.and_then(|value| value.display_name.as_deref()),
+            BundleMatch::DisplayName,
+        ),
+        (
+            metadata.and_then(|value| value.name.as_deref()),
+            BundleMatch::Name,
+        ),
+        (stem, BundleMatch::DirectoryName),
+    ]
+    .into_iter()
+    .find_map(|(name, field)| name.filter(|name| matches(name)).map(|_| field))
+}
+
+fn matching_applications(
+    locations: &Locations,
+    require_identifier: bool,
+    issues: &mut Vec<CheckIssue>,
+    match_bundle: impl Fn(Option<&str>, Option<&BundleMetadata>) -> Option<BundleMatch>,
+) -> Vec<Application> {
     let mut apps = Vec::new();
     for directory in locations.application_dirs() {
         for entry in entries(&directory, CheckSource::Applications, issues) {
@@ -594,32 +660,7 @@ fn find_applications(
                     ),
                 });
             }
-            let names = [
-                (
-                    metadata
-                        .as_ref()
-                        .and_then(|value| value.display_name.as_deref()),
-                    BundleMatch::DisplayName,
-                ),
-                (
-                    metadata.as_ref().and_then(|value| value.name.as_deref()),
-                    BundleMatch::Name,
-                ),
-                (stem, BundleMatch::DirectoryName),
-            ];
-            let matched_by = if metadata
-                .as_ref()
-                .and_then(|value| value.identifier.as_deref())
-                == Some(query)
-            {
-                Some(BundleMatch::Identifier)
-            } else {
-                names.into_iter().find_map(|(name, matched_by)| {
-                    name.filter(|name| same_name(name, query))
-                        .map(|_| matched_by)
-                })
-            };
-            if let Some(matched_by) = matched_by {
+            if let Some(matched_by) = match_bundle(stem, metadata.as_ref()) {
                 apps.push(Application {
                     path,
                     metadata,
@@ -658,6 +699,11 @@ pub fn bundle_metadata(path: &Path, issues: &mut Vec<CheckIssue>) -> Option<Bund
     None
 }
 
+const CACHES: &str = "Library/Caches";
+const LOGS: &str = "Library/Logs";
+const SAVED_STATE: &str = "Library/Saved Application State";
+const SAVED_STATE_SUFFIX: &str = ".savedState";
+
 pub struct UserDataDirectory {
     pub path: PathBuf,
     pub kind: ArtifactKind,
@@ -676,19 +722,15 @@ fn user_data_dirs(locations: &Locations, issues: &mut Vec<CheckIssue>) -> Vec<Us
             ArtifactKind::Preferences,
             Some(".plist"),
         ),
-        ("Library/Caches", ArtifactKind::Cache, None),
+        (CACHES, ArtifactKind::Cache, None),
         (CONTAINERS, ArtifactKind::ApplicationData, None),
         (
             "Library/Group Containers",
             ArtifactKind::ApplicationData,
             None,
         ),
-        ("Library/Logs", ArtifactKind::Logs, None),
-        (
-            "Library/Saved Application State",
-            ArtifactKind::State,
-            Some(".savedState"),
-        ),
+        (LOGS, ArtifactKind::Logs, None),
+        (SAVED_STATE, ArtifactKind::State, Some(SAVED_STATE_SUFFIX)),
         (".config", ArtifactKind::Configuration, None),
         (".local/share", ArtifactKind::ApplicationData, None),
         (".local/state", ArtifactKind::State, None),
@@ -932,17 +974,8 @@ pub fn entries(
     source: CheckSource,
     issues: &mut Vec<CheckIssue>,
 ) -> Vec<fs::DirEntry> {
-    let entries = match check_path(path).and_then(|_| fs::read_dir(path)) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
-        Err(error) => {
-            issues.push(CheckIssue {
-                source,
-                path: path.to_path_buf(),
-                error,
-            });
-            return Vec::new();
-        }
+    let Some(entries) = open_entries(path, source, issues) else {
+        return Vec::new();
     };
     let mut readable = Vec::new();
     for entry in entries {
@@ -957,4 +990,23 @@ pub fn entries(
     }
     readable.sort_by_key(fs::DirEntry::file_name);
     readable
+}
+
+fn open_entries(
+    path: &Path,
+    source: CheckSource,
+    issues: &mut Vec<CheckIssue>,
+) -> Option<fs::ReadDir> {
+    match check_path(path).and_then(|_| fs::read_dir(path)) {
+        Ok(entries) => Some(entries),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            issues.push(CheckIssue {
+                source,
+                path: path.to_path_buf(),
+                error,
+            });
+            None
+        }
+    }
 }

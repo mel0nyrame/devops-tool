@@ -5,7 +5,7 @@ use ratatui::{DefaultTerminal, widgets::ListState};
 
 use crate::{
     cleanup::{self, Outcome},
-    discovery::{Item, Report, Search},
+    discovery::{Item, Report, Search, read_only},
     i18n::{Language, tr},
     locations::Locations,
     ui,
@@ -14,6 +14,7 @@ use crate::{
 enum View {
     Search,
     Choose(Search),
+    ReadOnly(read_only::Report, bool),
     Results(Report, ResultsMode),
 }
 
@@ -63,6 +64,18 @@ pub fn run(
                 &mut selection,
                 detail_scroll,
             ),
+            View::ReadOnly(report, true) => ui::draw_issues(
+                frame,
+                language,
+                report.query(),
+                &report.issues,
+                &mut issue_selection,
+                detail_scroll,
+                true,
+            ),
+            View::ReadOnly(report, false) => {
+                ui::draw_read_only(frame, language, report, &mut selection, detail_scroll)
+            }
             View::Results(report, mode) => match mode {
                 ResultsMode::Browse { empty_preview } => ui::draw_report(
                     frame,
@@ -81,6 +94,7 @@ pub fn run(
                     &report.issues,
                     &mut issue_selection,
                     detail_scroll,
+                    false,
                 ),
                 ResultsMode::Review(action) => ui::draw_preview(
                     frame,
@@ -127,20 +141,43 @@ pub fn run(
                     input.pop();
                     error = "";
                 }
-                KeyCode::Enter => {
+                KeyCode::F(2) => {
+                    terminal.draw(|frame| ui::draw_scanning(frame, language))?;
+                    view = View::ReadOnly(read_only::scan(locations), false);
+                }
+                KeyCode::Enter | KeyCode::F(3) => {
                     let query = input.trim();
+                    let fuzzy = key.code == KeyCode::F(3);
                     if query.is_empty() {
-                        error = tr!(
-                            language,
-                            "Enter a non-empty application name or Bundle ID, command name, or package name or ID.",
-                            "请输入应用名称、Bundle ID、命令名、包名或包标识符。"
-                        );
+                        error = if fuzzy {
+                            tr!(
+                                language,
+                                "Enter a non-empty name fragment before pressing F3.",
+                                "请先输入名称片段，再按 F3。"
+                            )
+                        } else {
+                            tr!(
+                                language,
+                                "Enter a non-empty application name or Bundle ID, command name, or package name or ID.",
+                                "请输入应用名称、Bundle ID、命令名、包名或包标识符。"
+                            )
+                        };
                     } else if query.contains(['/', '\\']) || matches!(query, "." | ".." | "~") {
-                        error = tr!(
-                            language,
-                            "Enter a name or exact identifier, not a path.",
-                            "请输入名称或精确标识符。此处不接受路径。"
-                        );
+                        error = if fuzzy {
+                            tr!(
+                                language,
+                                "Enter a name fragment, not a path.",
+                                "请输入名称片段。此处不接受路径。"
+                            )
+                        } else {
+                            tr!(
+                                language,
+                                "Enter a name or exact identifier, not a path.",
+                                "请输入名称或精确标识符。此处不接受路径。"
+                            )
+                        };
+                    } else if fuzzy {
+                        view = View::ReadOnly(read_only::fuzzy(locations, query), false);
                     } else {
                         let check = Search::run(locations, query);
                         view = if check.matches.len() > 1 {
@@ -166,6 +203,21 @@ pub fn run(
                     view = View::Choose(check);
                 }
             }
+            View::ReadOnly(ref report, ref mut show_issues) => match key.code {
+                KeyCode::Char('b') => {
+                    selection = ListState::default().with_selected(Some(0));
+                    issue_selection = ListState::default().with_selected(Some(0));
+                    detail_scroll = 0;
+                    error = "";
+                    view = View::Search;
+                }
+                KeyCode::Char('i') if !report.issues.is_empty() => {
+                    *show_issues = !*show_issues;
+                    detail_scroll = 0;
+                }
+                _ if *show_issues => browse(&mut issue_selection, key.code, report.issues.len()),
+                _ => browse(&mut selection, key.code, report.matches.len()),
+            },
             View::Results(ref report, ref mut mode) => match mode {
                 ResultsMode::Browse { empty_preview } => {
                     *empty_preview = false;

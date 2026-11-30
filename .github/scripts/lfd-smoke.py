@@ -864,6 +864,217 @@ class TrashTests(IsolatedTests):
         self.assertEqual(existing.read_text(), "already in Trash")
 
 
+class ReadOnlySearchTests(IsolatedTests):
+    F2 = b"\x1bOQ"
+    F3 = b"\x1bOR"
+
+    def test_fuzzy_search_matches_name_fragments_only_and_preserves_input(self):
+        app = make_app(self.root / "Applications", "Editor.app", "Visual Studio Code", "org.lfd.editor")
+        make_app(self.root / "Applications", "Notes.app", "Notes", "org.lfd.studio")
+        logs = self.home / "Library/Logs"
+        logs.mkdir(parents=True)
+        (logs / "Code Studio").mkdir()
+        (logs / "org.lfd.studio").mkdir()
+        config = self.home / ".config/opencode/cli.json"
+        config.parent.mkdir(parents=True)
+        config.write_text('{"tool": "studio"}')
+        session = self.start()
+        session.expect("Enter Exact search.*F2 Scan for leftovers.*F3 Fuzzy search")
+        session.send(self.F3)
+        session.expect("Enter a non-empty name fragment")
+        session.send(b"sTuDiO" + self.F3)
+        session.expect("Fuzzy matches")
+        session.expect(re.escape(str(app)))
+        session.expect("Matched on CFBundleDisplayName")
+        session.expect("Name contains the search term")
+        session.expect("b Search prompt")
+        session.expect("Code Studio")
+        self.assertNotIn("Notes.app", session.screen.text())
+        self.assertNotIn("org.lfd.studio", session.screen.text())
+        self.assertNotIn("cli.json", session.screen.text())
+        session.send(b"\x1b[B \r")
+        session.expect(re.escape(str(logs / "Code Studio")))
+        session.expect("View only: read-only search result")
+        session.send(b"b")
+        session.expect("Find an application")
+        session.expect(r"│ sTuDiO")
+        session.send(b"\x7f" * 6 + b"Visual Studio Code\r")
+        session.expect("Related items")
+        session.expect(re.escape(str(app)))
+        session.quit()
+
+    def test_fuzzy_search_does_not_match_nonconsecutive_letters(self):
+        make_app(self.root / "Applications", "Editor.app", "Visual Studio Code", "org.lfd.editor")
+        session = self.start()
+        session.send(b"vsc" + self.F3)
+        session.expect("No matching items")
+        session.quit(b"\x1b")
+
+    def test_fuzzy_search_matches_dotted_names_but_not_identifier_keys(self):
+        make_app(self.root / "Applications", "Node.js.app", "Node runtime", "org.lfd.node")
+        library = self.home / "Library"
+        logs = library / "Logs"
+        logs.mkdir(parents=True)
+        for name in ["SomeApp.log", "SomeApp.2024-11-30.log"]:
+            (logs / name).touch()
+        (library / "Caches/SomeApp.d").mkdir(parents=True)
+        (library / "Caches/org.lfd.someapp").mkdir()
+        (library / "Preferences").mkdir()
+        (library / "Preferences/org.lfd.someapp.plist").touch()
+        session = self.start()
+        session.send(b"node.js" + self.F3)
+        session.expect("Node.js.app")
+        session.expect("Matched on bundle directory name")
+        session.send(b"b")
+        session.expect("Find an application")
+        session.send(b"\x7f" * 7 + b"SomeApp" + self.F3)
+        session.expect(r"Fuzzy matches  /  SomeApp")
+        for name in ["SomeApp.log", "SomeApp.2024-11-30.log", "SomeApp.d"]:
+            session.expect(re.escape(name))
+        self.assertNotIn("org.lfd.someapp", session.screen.text())
+        session.quit()
+
+    def test_read_only_shortcuts_and_results_are_localized_in_a_narrow_terminal(self):
+        make_app(self.root / "Applications", "Editor.app", "Visual Studio Code", "org.lfd.editor")
+        (self.home / "Library/Logs/org.lfd.missing").mkdir(parents=True)
+        session = self.start(size=(24, 64), locale={"LFD_LANG": "zh-CN"}, prompt="查找应用")
+        session.expect("F2 扫描残留")
+        session.expect("F3 模糊搜索")
+        session.send(b"studio" + self.F3)
+        session.expect("模糊匹配")
+        session.expect("Editor.app")
+        session.expect("仅供查看：只读查找结果。")
+        session.expect("b 返回输入页")
+        session.send(b"b")
+        session.expect("查找应用")
+        session.send(self.F2)
+        session.expect("无查询残留扫描")
+        session.expect("残留候选")
+        session.expect("b 返回输入页")
+        session.quit()
+
+    def test_scan_checks_program_sources_and_only_lists_in_scope_entries(self):
+        library = self.home / "Library"
+        found = ["org.lfd.app", "org.lfd.command", "org.lfd.cask", "org.lfd.pkg"]
+        make_app(self.root / "Applications", "Editor.app", "Editor", found[0])
+        command = self.root / "usr/local/bin" / found[1]
+        command.parent.mkdir(parents=True)
+        command.write_text("not launched")
+        command.chmod(0o755)
+        cask = self.root / "opt/homebrew/Caskroom/editor-cask"
+        staged = make_app(cask / "1.0", "Staged.app", "Staged", found[2])
+        cask_receipt = cask / ".metadata/INSTALL_RECEIPT.json"
+        cask_receipt.parent.mkdir()
+        cask_receipt.write_text(json.dumps({"source": {"version": "1.0"}, "uninstall_artifacts": [
+            {"uninstall": [{"quit": found[2]}]}, {"app": [staged.name]},
+        ]}))
+        receipt = make_receipt(self.root, found[3], "Editor installer", "/usr/local/bin")
+        make_receipt_bom(receipt, [found[1]])
+        for identifier in found:
+            (library / "Caches" / identifier).mkdir(parents=True, exist_ok=True)
+        (library / "Caches/Plain Name/org.lfd.nested").mkdir(parents=True)
+        (library / "Application Support/org.lfd.support").mkdir(parents=True)
+        make_container(self.home, "org.lfd.container")
+        cache = library / "Caches/org.lfd.missing"
+        cache.mkdir()
+        saved = library / "Saved Application State/org.lfd.missing.savedState"
+        saved.mkdir(parents=True)
+        saved.with_name("org.lfd.nosuffix").mkdir()
+        session = self.start()
+        session.send(self.F2)
+        session.expect("Unqueried leftover scan")
+        session.expect("Scanning", terminal=True)
+        session.expect("Leftover candidate")
+        session.expect(re.escape(str(cache)))
+        session.expect(saved.name)
+        for identifier in [*found, "org.lfd.nested", "org.lfd.support", "org.lfd.container", "org.lfd.nosuffix"]:
+            self.assertNotIn(identifier, session.screen.text())
+        session.send(b"\x1b[B \r")
+        session.expect(re.escape(str(saved)))
+        session.expect("Name suggests Bundle ID: org.lfd.missing")
+        self.assertNotIn("Cleanup preview", session.screen.text())
+        session.quit()
+        self.assertTrue(saved.is_dir())
+
+    def test_scan_reports_incomplete_program_checks_as_possible_matches(self):
+        bundle_id = "org.lfd.missing"
+        (self.home / "Library/Logs" / bundle_id).mkdir(parents=True)
+        receipt = make_receipt(self.root, bundle_id, "Broken installer")
+        session = self.start()
+        session.send(self.F2)
+        session.expect("Possible match")
+        session.expect("A check linked to this Bundle ID could not be completed")
+        self.assertNotIn("Some failed checks could not be tied to a Bundle ID", session.screen.text())
+        session.expect("i Check issues")
+        session.send(b"i")
+        session.expect("Could not check")
+        session.expect(re.escape(str(receipt.with_suffix(".bom"))))
+        session.expect("b Search prompt")
+        session.send(b"b")
+        session.expect("Application name or Bundle ID")
+        session.quit(b"\x1b")
+
+    def test_scan_distinguishes_unassigned_failures_from_matching_receipt_failures(self):
+        library = self.home / "Library"
+        for identifier in ["org.lfd.other", "org.lfd.receipt"]:
+            (library / "Logs" / identifier).mkdir(parents=True, exist_ok=True)
+        applications = self.root / "Applications"
+        applications.mkdir()
+        (applications / "Unknown.app").symlink_to(applications / "Missing.app")
+        make_receipt(self.root, "org.lfd.receipt", "Broken installer")
+
+        session = self.start()
+        session.send(self.F2)
+        session.expect("Name suggests Bundle ID: org.lfd.other")
+        session.expect("Possible match")
+        session.expect("Some failed checks could not be tied to a Bundle ID")
+        self.assertNotIn("A check linked to this Bundle ID", session.screen.text())
+        session.send(b"\x1b[B")
+        session.expect("Name suggests Bundle ID: org.lfd.receipt")
+        session.expect("A check linked to this Bundle ID could not be completed")
+        session.expect("Some failed checks could not be tied to a Bundle ID")
+        session.quit()
+
+    def test_scan_reports_a_failed_data_root_without_downgrading_other_ids(self):
+        library = self.home / "Library"
+        (library / "Logs/org.lfd.missing").mkdir(parents=True)
+        (library / "Caches").write_text("not a directory")
+        session = self.start()
+        session.send(self.F2)
+        session.expect("Scan incomplete: some data entries could not be checked")
+        session.expect("Leftover candidate")
+        session.send(b"i")
+        session.expect(re.escape(str(library / "Caches")))
+        session.quit()
+
+    def test_scan_limits_the_number_of_distinct_identifiers(self):
+        logs = self.home / "Library/Logs"
+        logs.mkdir(parents=True)
+        for index in range(51):
+            (logs / f"org.lfd.entry{index:02}").mkdir()
+        session = self.start()
+        session.send(self.F2)
+        session.expect("Scan incomplete: scan limit reached")
+        session.send(b"\x1b[B" * 50)
+        session.expect(re.escape(str(logs / "org.lfd.entry49")))
+        self.assertNotIn("org.lfd.entry50", session.screen.text())
+        session.quit()
+
+    def test_scan_limits_data_entries_across_roots(self):
+        library = self.home / "Library"
+        for root in [library / "Caches", library / "Logs"]:
+            root.mkdir(parents=True)
+            for index in range(1000):
+                (root / f"not an identifier {index}").touch()
+        saved = library / "Saved Application State/org.lfd.overlimit.savedState"
+        saved.mkdir(parents=True)
+        session = self.start()
+        session.send(self.F2)
+        session.expect("Scan incomplete: scan limit reached")
+        session.expect("No matching items")
+        session.quit()
+
+
 class FixtureTests(IsolatedTests):
     def test_previews_selected_data_despite_an_uncheckable_cache_location(self):
         bundle_id = "org.lfd.preview"
@@ -1959,5 +2170,5 @@ class DefaultBuildTests(IsolatedTests):
 
 if __name__ == "__main__":
     BINARY = os.path.abspath(sys.argv[1])
-    tests = sys.argv[2:] or ["FixtureTests", "CommandTests", "TrashTests", "ContainerTests", "LayoutTests", "LanguageTests"]
+    tests = sys.argv[2:] or ["FixtureTests", "CommandTests", "TrashTests", "ContainerTests", "LayoutTests", "LanguageTests", "ReadOnlySearchTests"]
     unittest.main(argv=[sys.argv[0], *tests], verbosity=2)
