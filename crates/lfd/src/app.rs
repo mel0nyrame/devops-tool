@@ -5,7 +5,7 @@ use ratatui::{DefaultTerminal, widgets::ListState};
 
 use crate::{
     cleanup::{self, Outcome},
-    discovery::{Item, Report, Search},
+    discovery::{Item, Report, Search, read_only},
     locations::Locations,
     ui,
 };
@@ -13,6 +13,7 @@ use crate::{
 enum View {
     Search,
     Choose(Search),
+    ReadOnly(read_only::Report, bool),
     Results(Report, ResultsMode),
 }
 
@@ -53,6 +54,16 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
             View::Choose(check) => {
                 ui::draw_choices(frame, &check.matches, &mut selection, detail_scroll)
             }
+            View::ReadOnly(report, true) => ui::draw_issues(
+                frame,
+                &report.issues,
+                &mut issue_selection,
+                detail_scroll,
+                true,
+            ),
+            View::ReadOnly(report, false) => {
+                ui::draw_read_only(frame, report, &mut selection, detail_scroll)
+            }
             View::Results(report, mode) => match mode {
                 ResultsMode::Browse { empty_preview } => ui::draw_report(
                     frame,
@@ -62,9 +73,13 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
                     *empty_preview,
                     detail_scroll,
                 ),
-                ResultsMode::Issues => {
-                    ui::draw_issues(frame, &report.issues, &mut issue_selection, detail_scroll)
-                }
+                ResultsMode::Issues => ui::draw_issues(
+                    frame,
+                    &report.issues,
+                    &mut issue_selection,
+                    detail_scroll,
+                    false,
+                ),
                 ResultsMode::Review(action) => ui::draw_preview(
                     frame,
                     &preview_items(report, &marked),
@@ -109,12 +124,20 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
                     input.pop();
                     error = "";
                 }
-                KeyCode::Enter => {
+                KeyCode::F(2) => view = View::ReadOnly(read_only::scan(locations), false),
+                KeyCode::Enter | KeyCode::F(3) => {
                     let query = input.trim();
+                    let fuzzy = key.code == KeyCode::F(3);
                     if query.is_empty() {
-                        error = "Enter a non-empty application name or Bundle ID, command name, or package name or ID.";
+                        error = if fuzzy {
+                            "Enter a non-empty name fragment before pressing F3."
+                        } else {
+                            "Enter a non-empty application name or Bundle ID, command name, or package name or ID."
+                        };
                     } else if query.contains(['/', '\\']) || matches!(query, "." | ".." | "~") {
                         error = "Enter a name or exact identifier, not a path.";
+                    } else if fuzzy {
+                        view = View::ReadOnly(read_only::fuzzy(locations, query), false);
                     } else {
                         let check = Search::run(locations, query);
                         view = if check.matches.len() > 1 {
@@ -140,6 +163,21 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
                     view = View::Choose(check);
                 }
             }
+            View::ReadOnly(ref report, ref mut show_issues) => match key.code {
+                KeyCode::Char('b') => {
+                    selection = ListState::default().with_selected(Some(0));
+                    issue_selection = ListState::default().with_selected(Some(0));
+                    detail_scroll = 0;
+                    error = "";
+                    view = View::Search;
+                }
+                KeyCode::Char('i') if !report.issues.is_empty() => {
+                    *show_issues = !*show_issues;
+                    detail_scroll = 0;
+                }
+                _ if *show_issues => browse(&mut issue_selection, key.code, report.issues.len()),
+                _ => browse(&mut selection, key.code, report.matches.len()),
+            },
             View::Results(ref report, ref mut mode) => match mode {
                 ResultsMode::Browse { empty_preview } => {
                     *empty_preview = false;

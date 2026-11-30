@@ -11,14 +11,14 @@ use crate::{
     cleanup::{CONTAINER_METADATA, MoveResult, Outcome},
     discovery::{
         ArtifactKind, BundleMatch, CheckIssue, CheckSource, Evidence, Identity, Item, MainProgram,
-        Report,
+        Report, read_only,
     },
 };
 
 pub fn draw_search(frame: &mut Frame, input: &str, error: &str) {
     let input = visible(input);
     let text = format!(
-        "Application name or Bundle ID, command name, Homebrew package name, or .pkg package ID:\n> {input}\n\n{error}\n\nEnter search / Esc quit"
+        "Application name or Bundle ID, command name, Homebrew package name, or .pkg package ID:\n> {input}\n\n{error}\n\nEnter exact search · F2 scan for leftovers · F3 fuzzy search · Esc quit"
     );
     frame.render_widget(panel(text, " lfd · read-only inspection ", 0), frame.area());
 }
@@ -153,7 +153,7 @@ pub fn draw_report(
         .and_then(|index| report.items.get(index))
         .map_or_else(
             || "No matching items.".into(),
-            |item| evidence(item, report),
+            |item| evidence(item, item.selection_blocker(report)),
         );
     frame.render_widget(panel(text, " Evidence ", scroll), right);
     frame.render_widget(
@@ -163,6 +163,103 @@ pub fn draw_report(
         )),
         footer,
     );
+}
+
+pub fn draw_read_only(
+    frame: &mut Frame,
+    report: &read_only::Report,
+    selection: &mut ListState,
+    scroll: u16,
+) {
+    let (title, mut header) = match &report.mode {
+        read_only::Mode::Fuzzy { query } => (
+            " Fuzzy matches ",
+            format!("Fuzzy search (read-only): {}", visible(query)),
+        ),
+        read_only::Mode::Leftovers { limit_reached } => {
+            let data_issue = report
+                .issues
+                .iter()
+                .any(|issue| issue.source == CheckSource::UserData);
+            let status = match (*limit_reached, data_issue) {
+                (true, true) => {
+                    "Scan incomplete: scan limit reached and some data entries could not be checked."
+                }
+                (true, false) => "Scan incomplete: scan limit reached.",
+                (false, true) => "Scan incomplete: some data entries could not be checked.",
+                (false, false) => {
+                    "Unqueried leftover scan (read-only). Results do not prove uninstallation."
+                }
+            };
+            (" Unqueried leftover scan ", status.into())
+        }
+    };
+    if !report.issues.is_empty() {
+        header.push_str(&format!(
+            "\nUncheckable locations: {} (i to inspect)",
+            report.issues.len()
+        ));
+    }
+    let [top, main, footer] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Min(1),
+        Constraint::Length(2),
+    ])
+    .areas(frame.area());
+    frame.render_widget(Paragraph::new(header).wrap(Wrap { trim: false }), top);
+
+    let [left, right] = columns(main, 32);
+    let rows = report.matches.iter().map(|entry| {
+        let name = visible(
+            &entry
+                .item
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy(),
+        );
+        match &entry.scan_evidence {
+            Some(scan) => format!("{name}\n{}", scan_status(scan.main_program)),
+            None => name,
+        }
+    });
+    frame.render_stateful_widget(list(rows, title), left, selection);
+    let text = selection
+        .selected()
+        .and_then(|index| report.matches.get(index))
+        .map_or_else(|| "No matching items.".into(), |entry| {
+            let mut details = evidence(&entry.item, Some("read-only search result"));
+            match &entry.scan_evidence {
+                Some(scan) => details.push_str(&format!(
+                    "\n\n{}\nName suggests Bundle ID: {}\n{}",
+                    scan_status(scan.main_program),
+                    visible(&scan.identifier),
+                    if matches!(scan.main_program, MainProgram::Incomplete) {
+                        "Required main program checks could not be completed."
+                    } else {
+                        "Main program not found in the checked locations. This does not prove uninstallation."
+                    }
+                )),
+                None => details.push_str("\nName contains the search term (case-insensitive)."),
+            }
+            details
+        });
+    frame.render_widget(panel(text, " Evidence ", scroll), right);
+    frame.render_widget(
+        Paragraph::new(
+            "↑/↓ browse · PgUp/PgDn evidence · i check issues\nb search prompt · q / Esc quit",
+        ),
+        footer,
+    );
+}
+
+// A scan never lists entries for an identifier with a main program.
+fn scan_status(program: MainProgram) -> &'static str {
+    match program {
+        MainProgram::Found => "Main program found",
+        MainProgram::NotFound => "Leftover candidate",
+        MainProgram::Incomplete => "Possible match",
+    }
 }
 
 pub fn draw_preview(frame: &mut Frame, items: &[&Item], move_to_trash: bool, scroll: u16) {
@@ -212,9 +309,13 @@ pub fn draw_issues(
     issues: &[CheckIssue],
     selection: &mut ListState,
     scroll: u16,
+    from_read_only: bool,
 ) {
-    let [main, footer] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
+    let [main, footer] = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(if from_read_only { 2 } else { 1 }),
+    ])
+    .areas(frame.area());
     let [left, right] = columns(main, 32);
     let rows = issues
         .iter()
@@ -244,7 +345,11 @@ pub fn draw_issues(
         frame.render_widget(panel(text, " Could not check ", scroll), right);
     }
     frame.render_widget(
-        Paragraph::new("↑/↓ browse · PgUp/PgDn details · i results · q / Esc quit"),
+        Paragraph::new(if from_read_only {
+            "↑/↓ browse · PgUp/PgDn details · i results\nb search prompt · q / Esc quit"
+        } else {
+            "↑/↓ browse · PgUp/PgDn details · i results · q / Esc quit"
+        }),
         footer,
     );
 }
@@ -271,7 +376,7 @@ fn panel(text: String, title: &str, scroll: u16) -> Paragraph<'_> {
         .scroll((scroll, 0))
 }
 
-fn evidence(item: &Item, report: &Report) -> String {
+fn evidence(item: &Item, blocker: Option<&str>) -> String {
     let kind = match item.kind {
         ArtifactKind::ApplicationBundle => "Application bundle",
         ArtifactKind::StandaloneCommand => "Executable command",
@@ -292,7 +397,7 @@ fn evidence(item: &Item, report: &Report) -> String {
         "{}\n\nType: {kind}\nRisk: {risk}\n\n",
         display_path(&item.path)
     );
-    if let Some(reason) = item.selection_blocker(report) {
+    if let Some(reason) = blocker {
         text.push_str(&format!("View only: {reason}.\n\n"));
     } else {
         text.push_str("Eligible for preview (Space to select or deselect).\n\n");

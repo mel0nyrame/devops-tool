@@ -1,3 +1,4 @@
+pub mod read_only;
 mod references;
 
 use std::{
@@ -555,6 +556,41 @@ fn find_applications(
     require_identifier: bool,
     issues: &mut Vec<CheckIssue>,
 ) -> Vec<Application> {
+    matching_applications(locations, require_identifier, issues, |stem, metadata| {
+        if metadata.and_then(|value| value.identifier.as_deref()) == Some(query) {
+            Some(BundleMatch::Identifier)
+        } else {
+            match_application_name(stem, metadata, |name| same_name(name, query))
+        }
+    })
+}
+
+fn match_application_name(
+    stem: Option<&str>,
+    metadata: Option<&BundleMetadata>,
+    matches: impl Fn(&str) -> bool,
+) -> Option<BundleMatch> {
+    [
+        (
+            metadata.and_then(|value| value.display_name.as_deref()),
+            BundleMatch::DisplayName,
+        ),
+        (
+            metadata.and_then(|value| value.name.as_deref()),
+            BundleMatch::Name,
+        ),
+        (stem, BundleMatch::DirectoryName),
+    ]
+    .into_iter()
+    .find_map(|(name, field)| name.filter(|name| matches(name)).map(|_| field))
+}
+
+fn matching_applications(
+    locations: &Locations,
+    require_identifier: bool,
+    issues: &mut Vec<CheckIssue>,
+    match_bundle: impl Fn(Option<&str>, Option<&BundleMetadata>) -> Option<BundleMatch>,
+) -> Vec<Application> {
     let mut apps = Vec::new();
     for directory in locations.application_dirs() {
         for entry in entries(&directory, CheckSource::Applications, issues) {
@@ -595,32 +631,7 @@ fn find_applications(
                     error: io::Error::other("application has no readable CFBundleIdentifier"),
                 });
             }
-            let names = [
-                (
-                    metadata
-                        .as_ref()
-                        .and_then(|value| value.display_name.as_deref()),
-                    BundleMatch::DisplayName,
-                ),
-                (
-                    metadata.as_ref().and_then(|value| value.name.as_deref()),
-                    BundleMatch::Name,
-                ),
-                (stem, BundleMatch::DirectoryName),
-            ];
-            let matched_by = if metadata
-                .as_ref()
-                .and_then(|value| value.identifier.as_deref())
-                == Some(query)
-            {
-                Some(BundleMatch::Identifier)
-            } else {
-                names.into_iter().find_map(|(name, matched_by)| {
-                    name.filter(|name| same_name(name, query))
-                        .map(|_| matched_by)
-                })
-            };
-            if let Some(matched_by) = matched_by {
+            if let Some(matched_by) = match_bundle(stem, metadata.as_ref()) {
                 apps.push(Application {
                     path,
                     metadata,
@@ -658,6 +669,11 @@ pub fn bundle_metadata(path: &Path, issues: &mut Vec<CheckIssue>) -> Option<Bund
     None
 }
 
+const CACHES: &str = "Library/Caches";
+const LOGS: &str = "Library/Logs";
+const SAVED_STATE: &str = "Library/Saved Application State";
+const SAVED_STATE_SUFFIX: &str = ".savedState";
+
 pub struct UserDataDirectory {
     pub path: PathBuf,
     pub kind: ArtifactKind,
@@ -676,19 +692,15 @@ fn user_data_dirs(locations: &Locations, issues: &mut Vec<CheckIssue>) -> Vec<Us
             ArtifactKind::Preferences,
             Some(".plist"),
         ),
-        ("Library/Caches", ArtifactKind::Cache, None),
+        (CACHES, ArtifactKind::Cache, None),
         (CONTAINERS, ArtifactKind::ApplicationData, None),
         (
             "Library/Group Containers",
             ArtifactKind::ApplicationData,
             None,
         ),
-        ("Library/Logs", ArtifactKind::Logs, None),
-        (
-            "Library/Saved Application State",
-            ArtifactKind::State,
-            Some(".savedState"),
-        ),
+        (LOGS, ArtifactKind::Logs, None),
+        (SAVED_STATE, ArtifactKind::State, Some(SAVED_STATE_SUFFIX)),
         (".config", ArtifactKind::Configuration, None),
         (".local/share", ArtifactKind::ApplicationData, None),
         (".local/state", ArtifactKind::State, None),
@@ -929,17 +941,8 @@ pub fn entries(
     source: CheckSource,
     issues: &mut Vec<CheckIssue>,
 ) -> Vec<fs::DirEntry> {
-    let entries = match check_path(path).and_then(|_| fs::read_dir(path)) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
-        Err(error) => {
-            issues.push(CheckIssue {
-                source,
-                path: path.to_path_buf(),
-                error,
-            });
-            return Vec::new();
-        }
+    let Some(entries) = open_entries(path, source, issues) else {
+        return Vec::new();
     };
     let mut readable = Vec::new();
     for entry in entries {
@@ -954,4 +957,23 @@ pub fn entries(
     }
     readable.sort_by_key(fs::DirEntry::file_name);
     readable
+}
+
+fn open_entries(
+    path: &Path,
+    source: CheckSource,
+    issues: &mut Vec<CheckIssue>,
+) -> Option<fs::ReadDir> {
+    match check_path(path).and_then(|_| fs::read_dir(path)) {
+        Ok(entries) => Some(entries),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            issues.push(CheckIssue {
+                source,
+                path: path.to_path_buf(),
+                error,
+            });
+            None
+        }
+    }
 }
