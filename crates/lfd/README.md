@@ -21,11 +21,24 @@ For an exact search, enter an application name, exact Bundle ID, command name, e
 
 If a container directory exactly matches the queried Bundle ID, it can also appear when several identities match. If the chosen identity has no matching application metadata, the container appears as a separate, view-only query match.
 
-Use `↑`/`↓` to browse the results on the left and read the full path, match evidence, type, and risk on the right. `PgUp`/`PgDn` scroll the evidence. Press `i` if locations could not be checked to inspect their paths and errors separately. Press `q` or `Esc` to quit from results; press `Esc` to quit from the search prompt.
+Use `↑`/`↓` to browse the results. The evidence pane shows the focused item's full path, match evidence, type, and risk. It appears beside the list in wide terminals and below it in narrow terminals. `PgUp`/`PgDn` scroll the evidence. Press `i` if locations could not be checked to inspect their paths and errors separately. Press `q` or `Esc` to quit from results; press `Esc` to quit from the search prompt.
 
 - **Related items**: a matching main program was found in the checked locations.
 - **Leftover candidates**: no matching main program was found in the checked locations. This does not prove that the application was uninstalled or that its files are safe to remove.
 - **Possible matches**: no matching main program was found, but a required main-program check could not be completed. A problem checking an unrelated user data location does not make the main-program check incomplete.
+
+## Interface language
+
+The terminal interface supports English and Simplified Chinese. To choose a language for one launch:
+
+```sh
+LFD_LANG=zh-CN cargo run --locked --offline -p lfd
+LFD_LANG=en cargo run --locked --offline -p lfd
+```
+
+A supported `LFD_LANG` value takes priority. Otherwise, `lfd` uses the first non-blank value from `LC_ALL`, `LC_MESSAGES`, and `LANG`, in that order. For example, `zh_CN.UTF-8`, `zh-SG`, and `zh-Hans` select Simplified Chinese. English is the fallback when the locale is missing or unsupported. System diagnostic details can appear in the language supplied by macOS.
+
+See the [terminal language decision](../../docs/adr/2026-11-29-lfd-terminal-language.md).
 
 ## Read-only shortcuts and search scope
 

@@ -1,3 +1,7 @@
+#[cfg(feature = "test-fixtures")]
+use crate::i18n::Language;
+use crate::i18n::{Diagnostic, diagnostic};
+
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read},
@@ -65,8 +69,9 @@ impl Locations {
                 return Err(io::Error::last_os_error());
             }
             if length > bytes.len() {
-                return Err(io::Error::other(
+                return Err(diagnostic!(
                     "user temporary directory path is too long",
+                    "用户临时目录路径过长"
                 ));
             }
             let path = Path::new(OsStr::from_bytes(&bytes[..length - 1]));
@@ -76,8 +81,9 @@ impl Locations {
                     .components()
                     .any(|component| component == std::path::Component::ParentDir)
             {
-                return Err(io::Error::other(
+                return Err(diagnostic!(
                     "macOS did not return a usable user temporary directory",
+                    "macOS 未返回可用的用户临时目录"
                 ));
             }
             // macOS can return its built-in /var alias. Do not resolve any other links.
@@ -93,15 +99,21 @@ impl Locations {
         {
             let root = std::env::var_os("LFD_TEST_ROOT")
                 .map(PathBuf::from)
-                .ok_or_else(|| io::Error::other("test-fixtures requires LFD_TEST_ROOT"))?;
+                .ok_or_else(|| {
+                    diagnostic!(
+                        "test-fixtures requires LFD_TEST_ROOT",
+                        "test-fixtures 需要设置 LFD_TEST_ROOT"
+                    )
+                })?;
             if !root.is_absolute()
                 || root == Path::new("/")
                 || root
                     .components()
                     .any(|component| component == std::path::Component::ParentDir)
             {
-                return Err(io::Error::other(
+                return Err(diagnostic!(
                     "LFD_TEST_ROOT must be an absolute fixture directory, not the filesystem root",
+                    "LFD_TEST_ROOT 必须是测试目录的绝对路径，且不能是文件系统根目录"
                 ));
             }
             let home = root.join("home");
@@ -109,17 +121,25 @@ impl Locations {
                 let metadata = check_path(path).map_err(|error| {
                     io::Error::new(
                         error.kind(),
-                        format!(
-                            "LFD_TEST_ROOT fixture directory {}: {error}",
-                            path.display()
+                        Diagnostic::new(
+                            format!(
+                                "LFD_TEST_ROOT fixture directory {}: {error}",
+                                path.display()
+                            ),
+                            format!(
+                                "无法检查 LFD_TEST_ROOT 测试目录 {}：{}",
+                                path.display(),
+                                Diagnostic::display(Language::SimplifiedChinese, &error)
+                            ),
                         ),
                     )
                 })?;
                 if !metadata.is_dir() {
-                    return Err(io::Error::other(format!(
+                    return Err(diagnostic!(
                         "LFD_TEST_ROOT fixture directory is not a directory: {}",
-                        path.display()
-                    )));
+                        "LFD_TEST_ROOT 的测试路径不是目录：{}",
+                        path.display(),
+                    ));
                 }
             }
             Ok(Self {
@@ -132,7 +152,10 @@ impl Locations {
             let home = std::env::home_dir()
                 .filter(|path| path.is_absolute())
                 .ok_or_else(|| {
-                    io::Error::other("could not determine an absolute home directory")
+                    diagnostic!(
+                        "could not determine an absolute home directory",
+                        "无法确定主目录的绝对路径"
+                    )
                 })?;
             Ok(Self {
                 home,
@@ -142,7 +165,10 @@ impl Locations {
     }
 }
 
-pub fn read_metadata_file(path: &Path, label: &str) -> io::Result<(Vec<u8>, fs::FileType)> {
+pub fn read_metadata_file(
+    path: &Path,
+    labels: (&str, &str),
+) -> io::Result<(Vec<u8>, fs::FileType)> {
     const MAX_METADATA_SIZE: u64 = 4 * 1024 * 1024;
     let file = OpenOptions::new()
         .read(true)
@@ -150,12 +176,18 @@ pub fn read_metadata_file(path: &Path, label: &str) -> io::Result<(Vec<u8>, fs::
         .open(path)?;
     let file_type = file.metadata()?.file_type();
     if !file_type.is_file() {
-        return Err(io::Error::other(format!("{label} is not a regular file")));
+        return Err(io::Error::other(Diagnostic::new(
+            format!("{} is not a regular file", labels.0),
+            format!("{}不是普通文件", labels.1),
+        )));
     }
     let mut bytes = Vec::new();
     file.take(MAX_METADATA_SIZE + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_METADATA_SIZE {
-        return Err(io::Error::other(format!("{label} exceeds 4 MiB")));
+        return Err(io::Error::other(Diagnostic::new(
+            format!("{} exceeds 4 MiB", labels.0),
+            format!("{}超过 4 MiB", labels.1),
+        )));
     }
     Ok((bytes, file_type))
 }
@@ -166,10 +198,11 @@ pub fn check_path(path: &Path) -> io::Result<fs::Metadata> {
     for component in components.into_iter().rev() {
         metadata = fs::symlink_metadata(component)?;
         if metadata.is_symlink() {
-            return Err(io::Error::other(format!(
+            return Err(diagnostic!(
                 "symbolic link not followed: {}",
-                component.display()
-            )));
+                "未跟随符号链接：{}",
+                component.display(),
+            ));
         }
     }
     Ok(metadata)

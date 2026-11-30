@@ -6,6 +6,7 @@ use ratatui::{DefaultTerminal, widgets::ListState};
 use crate::{
     cleanup::{self, Outcome},
     discovery::{Item, Report, Search, read_only},
+    i18n::{Language, tr},
     locations::Locations,
     ui,
 };
@@ -40,7 +41,11 @@ enum ReviewAction {
     MoveToTrash,
 }
 
-pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<()> {
+pub fn run(
+    terminal: &mut DefaultTerminal,
+    locations: &Locations,
+    language: Language,
+) -> io::Result<()> {
     let mut view = View::Search;
     let mut input = String::new();
     let mut error = "";
@@ -50,23 +55,32 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
     let mut detail_scroll = 0_u16;
     loop {
         terminal.draw(|frame| match &view {
-            View::Search => ui::draw_search(frame, &input, error),
-            View::Choose(check) => {
-                ui::draw_choices(frame, &check.matches, &mut selection, detail_scroll)
-            }
+            View::Search => ui::draw_search(frame, language, &input, error),
+            View::Choose(check) => ui::draw_choices(
+                frame,
+                language,
+                input.trim(),
+                &check.matches,
+                &mut selection,
+                detail_scroll,
+            ),
             View::ReadOnly(report, true) => ui::draw_issues(
                 frame,
+                language,
+                report.query(),
                 &report.issues,
                 &mut issue_selection,
                 detail_scroll,
                 true,
             ),
             View::ReadOnly(report, false) => {
-                ui::draw_read_only(frame, report, &mut selection, detail_scroll)
+                ui::draw_read_only(frame, language, report, &mut selection, detail_scroll)
             }
             View::Results(report, mode) => match mode {
                 ResultsMode::Browse { empty_preview } => ui::draw_report(
                     frame,
+                    language,
+                    input.trim(),
                     report,
                     &mut selection,
                     &marked,
@@ -75,6 +89,8 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
                 ),
                 ResultsMode::Issues => ui::draw_issues(
                     frame,
+                    language,
+                    input.trim(),
                     &report.issues,
                     &mut issue_selection,
                     detail_scroll,
@@ -82,12 +98,13 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
                 ),
                 ResultsMode::Review(action) => ui::draw_preview(
                     frame,
+                    language,
                     &preview_items(report, &marked),
                     matches!(action, ReviewAction::MoveToTrash),
                     detail_scroll,
                 ),
                 ResultsMode::Outcomes(outcomes) => {
-                    ui::draw_outcomes(frame, outcomes, detail_scroll)
+                    ui::draw_outcomes(frame, language, outcomes, detail_scroll)
                 }
             },
         })?;
@@ -130,12 +147,32 @@ pub fn run(terminal: &mut DefaultTerminal, locations: &Locations) -> io::Result<
                     let fuzzy = key.code == KeyCode::F(3);
                     if query.is_empty() {
                         error = if fuzzy {
-                            "Enter a non-empty name fragment before pressing F3."
+                            tr!(
+                                language,
+                                "Enter a non-empty name fragment before pressing F3.",
+                                "请先输入名称片段，再按 F3。"
+                            )
                         } else {
-                            "Enter a non-empty application name or Bundle ID, command name, or package name or ID."
+                            tr!(
+                                language,
+                                "Enter a non-empty application name or Bundle ID, command name, or package name or ID.",
+                                "请输入应用名称、Bundle ID、命令名、包名或包标识符。"
+                            )
                         };
                     } else if query.contains(['/', '\\']) || matches!(query, "." | ".." | "~") {
-                        error = "Enter a name or exact identifier, not a path.";
+                        error = if fuzzy {
+                            tr!(
+                                language,
+                                "Enter a name fragment, not a path.",
+                                "请输入名称片段。此处不接受路径。"
+                            )
+                        } else {
+                            tr!(
+                                language,
+                                "Enter a name or exact identifier, not a path.",
+                                "请输入名称或精确标识符。此处不接受路径。"
+                            )
+                        };
                     } else if fuzzy {
                         view = View::ReadOnly(read_only::fuzzy(locations, query), false);
                     } else {

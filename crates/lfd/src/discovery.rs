@@ -1,4 +1,5 @@
 pub mod read_only;
+use crate::i18n::diagnostic;
 mod references;
 
 use std::{
@@ -84,34 +85,45 @@ pub struct Item {
     pub(crate) in_cleanup_scope: bool,
 }
 
+pub enum SelectionBlocker {
+    SymbolicLink,
+    SharedReference,
+    PackageReceipt,
+    AmbiguousIdentity,
+    OutsideScope,
+    ProgramFound,
+    ContainerOwnership,
+    ProgramIncomplete,
+    CleanupPath,
+    AppOwnership,
+}
+
 impl Item {
-    pub fn selection_blocker(&self, report: &Report) -> Option<&'static str> {
+    pub fn selection_blocker(&self, report: &Report) -> Option<SelectionBlocker> {
         if self.file_type.is_symlink() {
-            return Some("symbolic links cannot be selected");
+            return Some(SelectionBlocker::SymbolicLink);
         }
         match self.evidence {
             Evidence::SharedReference { .. } => {
-                return Some("a reference does not establish ownership of this file");
+                return Some(SelectionBlocker::SharedReference);
             }
             Evidence::PackageReceipt { .. } | Evidence::PackageReceiptPath { .. } => {
-                return Some("a receipt does not establish current ownership or installation");
+                return Some(SelectionBlocker::PackageReceipt);
             }
             Evidence::UnassignedContainer => {
-                return Some("the query matched multiple identities");
+                return Some(SelectionBlocker::AmbiguousIdentity);
             }
             _ => {}
         }
         if !self.in_cleanup_scope {
-            return Some("outside the cleanup scope");
+            return Some(SelectionBlocker::OutsideScope);
         }
         if let Evidence::AppContainer { snapshot } = &self.evidence {
             return match (&report.container_program, snapshot) {
-                (Some(MainProgram::Found), _) => Some("main program found"),
+                (Some(MainProgram::Found), _) => Some(SelectionBlocker::ProgramFound),
                 (Some(MainProgram::NotFound), Ok(_)) => None,
-                (Some(MainProgram::NotFound), Err(_)) => {
-                    Some("container ownership could not be verified")
-                }
-                _ => Some("required main program checks incomplete"),
+                (Some(MainProgram::NotFound), Err(_)) => Some(SelectionBlocker::ContainerOwnership),
+                _ => Some(SelectionBlocker::ProgramIncomplete),
             };
         }
         let program = &report.selection_program;
@@ -127,35 +139,15 @@ impl Item {
                     snapshot: Err(_), ..
                 },
                 MainProgram::NotFound,
-            ) => Some("cleanup path could not be verified"),
+            ) => Some(SelectionBlocker::CleanupPath),
             (
                 Evidence::RegisteredBundleData { .. } | Evidence::BundleIdentifierFilename { .. },
                 MainProgram::Found,
-            ) => Some("main program found"),
+            ) => Some(SelectionBlocker::ProgramFound),
             (Evidence::RegisteredBundleData { .. }, MainProgram::Incomplete) => {
-                Some("required main program checks incomplete")
+                Some(SelectionBlocker::ProgramIncomplete)
             }
-            _ => Some("application ownership not established"),
-        }
-    }
-}
-
-impl ArtifactKind {
-    pub fn risk(self) -> &'static str {
-        match self {
-            Self::ApplicationBundle => "may contain an installed application",
-            Self::StandaloneCommand => "not launched or inspected",
-            Self::HomebrewRecord => "installation evidence, not proof of a current main program",
-            Self::ApplicationData => "may contain retained user data",
-            Self::Preferences => "may contain retained settings",
-            Self::Cache => "may contain cached data the application would need to recreate",
-            Self::PackageReceipt => "historical evidence only",
-            Self::Configuration => "may contain retained settings",
-            Self::State => "may contain retained sessions or user data",
-            Self::Logs => "may contain retained activity records",
-            Self::TemporaryData => "contents and ownership have not been verified",
-            Self::SharedConfiguration => "may contain settings for another tool",
-            Self::ExtensionSource => "may contain code for another tool",
+            _ => Some(SelectionBlocker::AppOwnership),
         }
     }
 }
@@ -605,7 +597,10 @@ fn matching_applications(
                     issues.push(CheckIssue {
                         source: CheckSource::Applications,
                         path,
-                        error: io::Error::other("symbolic app bundle not followed"),
+                        error: diagnostic!(
+                            "symbolic app bundle not followed",
+                            "未跟随应用包符号链接"
+                        ),
                     });
                     continue;
                 }
@@ -628,7 +623,10 @@ fn matching_applications(
                 issues.push(CheckIssue {
                     source: CheckSource::BundleMetadata,
                     path: path.join("Contents/Info.plist"),
-                    error: io::Error::other("application has no readable CFBundleIdentifier"),
+                    error: diagnostic!(
+                        "application has no readable CFBundleIdentifier",
+                        "应用没有可读取的 CFBundleIdentifier"
+                    ),
                 });
             }
             if let Some(matched_by) = match_bundle(stem, metadata.as_ref()) {
@@ -652,10 +650,11 @@ pub fn bundle_metadata(path: &Path, issues: &mut Vec<CheckIssue>) -> Option<Bund
             issues.push(CheckIssue {
                 source: CheckSource::BundleMetadata,
                 path: metadata_path,
-                error: io::Error::other(format!(
+                error: diagnostic!(
                     "Expected strings in {}",
+                    "{} 中的值应为字符串",
                     parsed.invalid_keys.join(", ")
-                )),
+                ),
             });
             return Some(parsed.metadata);
         }
@@ -908,7 +907,10 @@ fn selection_evidence(locations: &Locations, query: &str) -> (Option<PathBuf>, M
         .open(records.join(format!("{query}.checks")))
         .and_then(|file| {
             if !file.metadata()?.is_file() {
-                return Err(io::Error::other("not a regular fixture response"));
+                return Err(diagnostic!(
+                    "not a regular fixture response",
+                    "测试响应不是普通文件"
+                ));
             }
             file.take(256).read_to_string(&mut response)
         });

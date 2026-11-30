@@ -28,7 +28,10 @@ ROWS, COLS = RATATUI_PTY["ROWS"], RATATUI_PTY["COLS"]
 
 
 class Session:
-    def __init__(self, binary, home, fixture_root, path_dirs=()):
+    def __init__(
+        self, binary, home, fixture_root, path_dirs=(), *, size=(ROWS, COLS),
+        locale=None, prompt="Application name or Bundle ID",
+    ):
         self.screen = Screen()
         self.transcript = bytearray()
         self.shell, self.fd = pty.fork()
@@ -38,13 +41,16 @@ class Session:
                 HOME=str(home), LFD_TEST_ROOT=str(fixture_root),
                 PATH=os.pathsep.join(map(str, path_dirs)),
             )
+            for key in ("LFD_LANG", "LC_ALL", "LC_MESSAGES", "LANG"):
+                os.environ.pop(key, None)
+            os.environ.update({"LFD_LANG": "en"} if locale is None else locale)
             os.execl("/bin/sh", "sh", "-i")
         try:
-            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
             self.expect(r"lfd-smoke> ", terminal=True)
             self.original_settings = termios.tcgetattr(self.fd)
             self.send((shlex.quote(binary) + "; printf 'lfd-exit:%s\\n' \"$?\"\n").encode())
-            self.expect("Application name or Bundle ID")
+            self.expect(prompt)
         except BaseException:
             self.close()
             raise
@@ -133,8 +139,8 @@ class IsolatedTests(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
 
-    def start(self, *path_dirs):
-        session = Session(BINARY, self.home, self.root, path_dirs)
+    def start(self, *path_dirs, **options):
+        session = Session(BINARY, self.home, self.root, path_dirs, **options)
         self.addCleanup(session.close)
         return session
 
@@ -163,6 +169,105 @@ def make_container(home, bundle_id, *, root="Containers"):
     return container
 
 
+class LayoutTests(IsolatedTests):
+    def test_narrow_results_stack_matches_above_scrollable_evidence(self):
+        bundle_id = "org.lfd.compact"
+        bundle = make_app(self.root / "Applications", "Editor.app", "Editor", bundle_id)
+
+        session = self.start(size=(24, 64))
+        session.expect("Find an application")
+        session.expect("Esc Quit")
+        session.search("Editor")
+        session.expect(r"Results  /  Editor")
+        session.expect(r"Matches[^\n]*\n[\s\S]*?Editor\.app[\s\S]*?Evidence")
+        session.expect(re.escape(str(bundle)))
+        session.expect("PgUp/PgDn Evidence")
+        session.send(b"\x1b[6~")
+        session.expect(f"CFBundleIdentifier: {bundle_id}")
+        session.quit()
+
+    def test_narrow_cleanup_preview_keeps_path_risk_and_cancel_visible(self):
+        bundle_id = "org.lfd.compact"
+        container = make_container(self.home, bundle_id)
+
+        session = self.start(size=(24, 64))
+        session.search(bundle_id)
+        session.expect("Space toggle")
+        session.send(b" \r")
+        session.expect(r"\[ Cancel \]")
+        path = str(container)
+        session.expect(re.escape(path[:58]) + r" +│\n +│ " + re.escape(path[58:]))
+        session.expect("Includes all descendants")
+        session.expect("Risk: may contain retained user data")
+        session.expect("Move to Trash")
+        session.send(b"\r")
+        session.expect("Leftover candidates")
+        session.quit()
+        self.assertTrue(container.is_dir())
+
+
+class LanguageTests(IsolatedTests):
+    def test_selects_a_language_from_the_override_and_terminal_locale(self):
+        english = "Application name or Bundle ID"
+        chinese = "查找应用"
+        for locale, prompt in [
+            ({"LFD_LANG": "zh-CN", "LC_ALL": "C"}, chinese),
+            ({"LFD_LANG": "en", "LC_ALL": "zh_CN.UTF-8"}, english),
+            ({"LC_ALL": "C", "LC_MESSAGES": "zh_CN.UTF-8"}, english),
+            ({"LC_MESSAGES": "zh_CN.UTF-8", "LANG": "en_US.UTF-8"}, chinese),
+            ({"LFD_LANG": "de", "LANG": "zh-Hans-CN"}, chinese),
+            ({"LANG": "zh_TW.UTF-8"}, english),
+            ({}, english),
+        ]:
+            with self.subTest(locale=locale):
+                session = self.start(locale=locale, prompt=prompt)
+                session.quit(b"\x1b")
+
+    def test_localizes_validation_and_read_only_evidence(self):
+        hidden = self.home / ".zcode"
+        hidden.mkdir()
+        application_dir = self.root / "Applications"
+        application_dir.mkdir()
+        (application_dir / "Other.app").symlink_to(application_dir / "Missing.app")
+
+        session = self.start(size=(24, 64), locale={"LFD_LANG": "zh-CN"}, prompt="查找应用")
+        session.search("")
+        session.expect("请输入应用名称")
+        session.search("zcode")
+        session.expect("可能匹配")
+        session.expect(re.escape(str(hidden)))
+        session.expect("仅供查看：超出清理范围。")
+        session.send(b"\x1b[6~")
+        session.expect("仅文件名匹配")
+        session.send(b"i")
+        session.expect("无法检查的位置")
+        session.expect("未跟随应用包符号链接")
+        session.quit()
+
+    def test_localizes_cleanup_actions_and_preserves_default_cancel(self):
+        bundle_id = "org.lfd.language"
+        container = make_container(self.home, bundle_id)
+        trash = self.home / ".Trash"
+        trash.mkdir(mode=0o700)
+        session = self.start(size=(24, 64), locale={"LANG": "zh_CN.UTF-8"}, prompt="查找应用")
+        session.search(bundle_id)
+        session.expect("残留候选")
+        session.expect("Space 勾选或取消")
+        session.send(b" \r")
+        session.expect(r"\[ 取消 \]")
+        session.expect("清理预览")
+        session.expect("包含目录中的所有子项")
+        session.expect("风险：可能包含保留的用户数据")
+        session.send(b"\r")
+        session.expect("残留候选")
+        self.assertTrue(container.is_dir())
+        session.send(b"\r")
+        session.expect(r"\[ 取消 \]")
+        session.send(b"\x1b[C\r")
+        session.expect("已移到废纸篓")
+        session.quit()
+        self.assertTrue((trash / container.name).is_dir())
+
 class ContainerTests(IsolatedTests):
     def test_moves_an_exact_metadata_matched_container_without_registration(self):
         bundle_id = "org.lfd.container"
@@ -174,7 +279,7 @@ class ContainerTests(IsolatedTests):
         session.search(bundle_id)
         session.expect(re.escape(str(container)))
         session.expect("Container metadata matches the directory Bundle ID")
-        session.expect("Space to select")
+        session.expect("Eligible for preview")
         session.send(b" \r")
         session.expect("Cleanup preview")
         session.expect("Includes all descendants")
@@ -349,7 +454,7 @@ class ContainerTests(IsolatedTests):
         trash.mkdir(mode=0o700)
         session = self.start()
         session.search(bundle_id)
-        session.expect("Space to select")
+        session.expect("Eligible for preview")
         session.send(b" \r")
         session.expect("Cleanup preview")
         make_app(self.root / "Applications", "Live.app", "Live", bundle_id)
@@ -370,7 +475,7 @@ class ContainerTests(IsolatedTests):
         session.search(bundle_id)
         session.expect("Registered .pkg receipt")
         session.send(b"\x1b[B")
-        session.expect("Space to select")
+        session.expect("Eligible for preview")
         session.send(b" \r")
         session.expect("Cleanup preview")
 
@@ -512,7 +617,7 @@ class ContainerTests(IsolatedTests):
                 metadata = container / CONTAINER_METADATA
                 session = self.start()
                 session.search(bundle_id)
-                session.expect("Space to select")
+                session.expect("Eligible for preview")
                 session.send(b" \r")
                 session.expect("Cleanup preview")
                 if change == "content":
@@ -774,7 +879,7 @@ class ReadOnlySearchTests(IsolatedTests):
         config.parent.mkdir(parents=True)
         config.write_text('{"tool": "studio"}')
         session = self.start()
-        session.expect("Enter exact search.*F2 scan for leftovers.*F3 fuzzy search")
+        session.expect("Enter Exact search.*F2 Scan for leftovers.*F3 Fuzzy search")
         session.send(self.F3)
         session.expect("Enter a non-empty name fragment")
         session.send(b"sTuDiO" + self.F3)
@@ -782,7 +887,7 @@ class ReadOnlySearchTests(IsolatedTests):
         session.expect(re.escape(str(app)))
         session.expect("Matched on CFBundleDisplayName")
         session.expect("Name contains the search term")
-        session.expect("b search prompt")
+        session.expect("b Search prompt")
         session.expect("Code Studio")
         self.assertNotIn("Notes.app", session.screen.text())
         self.assertNotIn("org.lfd.studio", session.screen.text())
@@ -791,7 +896,8 @@ class ReadOnlySearchTests(IsolatedTests):
         session.expect(re.escape(str(logs / "Code Studio")))
         session.expect("View only: read-only search result")
         session.send(b"b")
-        session.expect(r"> sTuDiO")
+        session.expect("Find an application")
+        session.expect(r"│ sTuDiO")
         session.send(b"\x7f" * 6 + b"Visual Studio Code\r")
         session.expect("Related items")
         session.expect(re.escape(str(app)))
@@ -803,6 +909,25 @@ class ReadOnlySearchTests(IsolatedTests):
         session.send(b"vsc" + self.F3)
         session.expect("No matching items")
         session.quit(b"\x1b")
+
+    def test_read_only_shortcuts_and_results_are_localized_in_a_narrow_terminal(self):
+        make_app(self.root / "Applications", "Editor.app", "Visual Studio Code", "org.lfd.editor")
+        (self.home / "Library/Logs/org.lfd.missing").mkdir(parents=True)
+        session = self.start(size=(24, 64), locale={"LFD_LANG": "zh-CN"}, prompt="查找应用")
+        session.expect("F2 扫描残留")
+        session.expect("F3 模糊搜索")
+        session.send(b"studio" + self.F3)
+        session.expect("模糊匹配")
+        session.expect("Editor.app")
+        session.expect("仅供查看：只读查找结果。")
+        session.expect("b 返回输入页")
+        session.send(b"b")
+        session.expect("查找应用")
+        session.send(self.F2)
+        session.expect("无查询残留扫描")
+        session.expect("残留候选")
+        session.expect("b 返回输入页")
+        session.quit()
 
     def test_scan_checks_program_sources_and_only_lists_in_scope_entries(self):
         library = self.home / "Library"
@@ -854,11 +979,11 @@ class ReadOnlySearchTests(IsolatedTests):
         session.send(self.F2)
         session.expect("Possible match")
         session.expect("Required main program checks could not be completed")
-        session.expect("i to inspect")
+        session.expect("i Check issues")
         session.send(b"i")
         session.expect("Could not check")
         session.expect(re.escape(str(receipt.with_suffix(".bom"))))
-        session.expect("b search prompt")
+        session.expect("b Search prompt")
         session.send(b"b")
         session.expect("Application name or Bundle ID")
         session.quit(b"\x1b")
@@ -918,7 +1043,7 @@ class FixtureTests(IsolatedTests):
         session.search(bundle_id)
         session.expect("Leftover candidates")
         session.expect("Uncheckable locations: 1")
-        session.expect("Space to select")
+        session.expect("Eligible for preview")
         session.expect("Selected: 0")
         session.send(b" ")
         session.expect("Selected: 1")
@@ -1151,12 +1276,13 @@ class FixtureTests(IsolatedTests):
         session.expect(re.escape(str(self.home / ".config/opencode/cli.json")))
         session.expect("Shared reference: matched scope-tool in file contents")
         session.expect("View only: a reference does not establish ownership")
+        session.expect("PgUp/PgDn Evidence")
         self.assertNotIn("EXAMPLE-SETTING", session.screen.text())
         self.assertNotIn("Filename match", session.screen.text())
         for unexpected in ("other.json", "another-tool", ".zsh_history"):
             self.assertNotIn(unexpected, session.screen.text())
-        self.assertNotRegex(session.screen.text(), r"scope-tool +│")
-        self.assertEqual(len(re.findall(r"(?m)^│[ >]*cli\.json +│", session.screen.text())), 1)
+        self.assertNotRegex(session.screen.text(), r"(?m)^ ?│[ ›>]*scope-tool +│")
+        self.assertEqual(len(re.findall(r"(?m)^ ?│[ ›>]*cli\.json +│", session.screen.text())), 1)
         session.send(b"\x1b[B")
         session.expect(re.escape(str(self.home / ".config/opencode/tui.jsonc")))
         session.quit()
@@ -1924,11 +2050,18 @@ class CommandTests(IsolatedTests):
 
 class DefaultBuildTests(IsolatedTests):
     def test_rejects_arguments_instead_of_searching_an_arbitrary_path(self):
-        result = subprocess.run(
-            [BINARY, "/Applications/Example.app"], capture_output=True, text=True, timeout=5,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("lfd does not take arguments", result.stderr)
+        for language, message in [
+            ("en", "lfd does not take arguments"),
+            ("zh-CN", "lfd 不接受命令行参数"),
+        ]:
+            with self.subTest(language=language):
+                result = subprocess.run(
+                    [BINARY, "/Applications/Example.app"],
+                    env=dict(os.environ, LFD_LANG=language),
+                    capture_output=True, text=True, timeout=5,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
 
     def test_searches_the_native_macos_private_temporary_directory(self):
         directory = subprocess.check_output(
@@ -1990,5 +2123,5 @@ class DefaultBuildTests(IsolatedTests):
 
 if __name__ == "__main__":
     BINARY = os.path.abspath(sys.argv[1])
-    tests = sys.argv[2:] or ["FixtureTests", "CommandTests", "TrashTests", "ContainerTests", "ReadOnlySearchTests"]
+    tests = sys.argv[2:] or ["FixtureTests", "CommandTests", "TrashTests", "ContainerTests", "LayoutTests", "LanguageTests", "ReadOnlySearchTests"]
     unittest.main(argv=[sys.argv[0], *tests], verbosity=2)

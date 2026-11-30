@@ -1,3 +1,5 @@
+use crate::i18n::diagnostic;
+
 use std::{
     collections::BTreeMap,
     fs::{FileType, OpenOptions},
@@ -44,7 +46,10 @@ pub fn find(locations: &Locations, query: &str, issues: &mut Vec<CheckIssue>) ->
                     path.file_stem().and_then(|stem| stem.to_str()) == Some(identifier)
                 })
                 .ok_or_else(|| {
-                    io::Error::other("PackageIdentifier does not match receipt filename")
+                    diagnostic!(
+                        "PackageIdentifier does not match receipt filename",
+                        "PackageIdentifier 与收据文件名不匹配"
+                    )
                 })?;
             Ok((
                 identifier,
@@ -170,8 +175,9 @@ impl Receipt {
                 let verification = if metadata.is_dir() {
                     self.verify_bundle(&path, bundle_metadata)
                 } else {
-                    Err(io::Error::other(
+                    Err(diagnostic!(
                         "recorded .app path is not an application directory",
+                        "收据记录的 .app 路径不是应用目录"
                     ))
                 };
                 match verification {
@@ -217,14 +223,19 @@ impl Receipt {
         let bytes = plist::read_bytes(&path.join("Contents/Info.plist"))?;
         let metadata = parse_metadata(&bytes)?;
         let identifier = metadata.metadata.identifier.ok_or_else(|| {
-            io::Error::other("current application has no readable CFBundleIdentifier")
+            diagnostic!(
+                "current application has no readable CFBundleIdentifier",
+                "当前应用没有可读取的 CFBundleIdentifier"
+            )
         })?;
         if identifier == self.identifier || recorded.is_some_and(|record| record.matches(&bytes)) {
             return Ok(identifier);
         }
-        Err(io::Error::other(format!(
-            "current Bundle ID {identifier} could not be tied to the selected receipt"
-        )))
+        Err(diagnostic!(
+            "current Bundle ID {} could not be tied to the selected receipt",
+            "无法将当前 Bundle ID {} 与所选收据关联",
+            identifier,
+        ))
     }
 }
 
@@ -275,7 +286,10 @@ fn scope_paths(
         .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
         .open(bom)?;
     if !file.metadata()?.is_file() {
-        return Err(io::Error::other("receipt BOM is not a regular file"));
+        return Err(diagnostic!(
+            "receipt BOM is not a regular file",
+            "收据的 BOM 不是普通文件"
+        ));
     }
     let prefix = prefix
         .map(Path::new)
@@ -284,7 +298,12 @@ fn scope_paths(
                 .components()
                 .any(|component| component == Component::ParentDir)
         })
-        .ok_or_else(|| io::Error::other("missing or invalid InstallPrefixPath"))?;
+        .ok_or_else(|| {
+            diagnostic!(
+                "missing or invalid InstallPrefixPath",
+                "缺少有效的 InstallPrefixPath"
+            )
+        })?;
     let root = locations
         .system_root
         .join(prefix.strip_prefix("/").unwrap_or(prefix));
@@ -302,7 +321,12 @@ fn scope_paths(
     let output = BufReader::new(lsbom.stdout.take().unwrap());
     let result = output.split(b'\n').try_for_each(|line| -> io::Result<()> {
         let line = line?;
-        let invalid_entry = || io::Error::other("Cannot read a path entry in the receipt BOM");
+        let invalid_entry = || {
+            diagnostic!(
+                "Cannot read a path entry in the receipt BOM",
+                "无法读取收据 BOM 中的路径条目"
+            )
+        };
         let line = std::str::from_utf8(&line).map_err(|_| invalid_entry())?;
         let mut fields = line.rsplitn(4, '\t');
         let (Some(size), Some(checksum), Some(mode), Some(quoted_path)) =
@@ -355,7 +379,11 @@ fn scope_paths(
     let status = lsbom.wait()?;
     result?;
     if !status.success() {
-        return Err(io::Error::other(format!("lsbom failed: {status}")));
+        return Err(diagnostic!(
+            "lsbom failed: {}",
+            "lsbom 执行失败：{}",
+            status
+        ));
     }
     Ok(paths
         .into_iter()

@@ -1,3 +1,5 @@
+use crate::i18n::diagnostic;
+
 use std::{io, path::Path, ptr};
 
 use objc2::rc::{Retained, autoreleasepool};
@@ -8,7 +10,7 @@ use objc2_foundation::{
 use crate::locations::read_metadata_file;
 
 pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
-    read_metadata_file(path, "property list").map(|(bytes, _)| bytes)
+    read_metadata_file(path, ("property list", "属性列表")).map(|(bytes, _)| bytes)
 }
 
 pub fn read_dictionary(path: &Path) -> io::Result<Retained<NSDictionary>> {
@@ -29,7 +31,7 @@ pub fn parse_dictionary(bytes: &[u8]) -> io::Result<Retained<NSDictionary>> {
         .map_err(|error| io::Error::other(error.localizedDescription().to_string()))?;
         plist
             .downcast::<NSDictionary>()
-            .map_err(|_| io::Error::other("property list is not a dictionary"))
+            .map_err(|_| diagnostic!("property list is not a dictionary", "属性列表不是字典"))
     })
 }
 

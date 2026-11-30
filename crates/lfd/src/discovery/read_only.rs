@@ -21,6 +21,15 @@ pub struct Report {
     pub issues: Vec<CheckIssue>,
 }
 
+impl Report {
+    pub fn query(&self) -> &str {
+        match &self.mode {
+            Mode::Fuzzy { query } => query,
+            Mode::Leftovers { .. } => "",
+        }
+    }
+}
+
 pub struct Match {
     pub item: Item,
     pub scan_evidence: Option<ScanEvidence>,
