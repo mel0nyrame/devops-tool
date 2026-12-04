@@ -431,7 +431,6 @@ struct ProgramCheck {
     unassigned_check_incomplete: bool,
 }
 
-// A display identity can narrow discovery, but must not hide checks from cleanup.
 pub fn check_container_program(
     locations: &Locations,
     query: &str,
@@ -894,7 +893,6 @@ fn find_artifacts(
 
 #[cfg(not(feature = "test-fixtures"))]
 fn selection_evidence(_: &Locations, _: &str) -> (Option<PathBuf>, MainProgram) {
-    // Supplemental main-program checks and independent registration are not yet available.
     (None, MainProgram::Incomplete)
 }
 
@@ -914,7 +912,6 @@ fn selection_evidence(locations: &Locations, query: &str) -> (Option<PathBuf>, M
         })
         .map(|_| source);
 
-    // Reproduce OS-boundary outcomes only. The real application-directory scan still runs.
     let mut response = String::new();
     let checks = fs::OpenOptions::new()
         .read(true)

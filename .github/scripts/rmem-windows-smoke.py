@@ -81,7 +81,6 @@ def smoke(binary, dll):
                         raise RuntimeError(f"{label}: {reason}; output tail: {plain[-500:]!r}")
                     ended.wait(0.05)
 
-            # Expand the executable path inside CMD instead of encoding it as terminal input.
             env = dict(os.environ, PROMPT="rmem-smoke$G", RMEM_SMOKE_EXE=str(binary))
             env_block = "\0".join(f"{key}={value}" for key, value in sorted(env.items())) + "\0\0"
             spawn_config = checked("configure CMD", api(
@@ -109,11 +108,9 @@ def smoke(binary, dll):
                 send(b"/" + pid + b"\r")
                 start, _ = expect(rb"filter: " + pid + rb"\b", "PID filter", start)
 
-                # The search can match other rows, so verify the PID in the details title.
                 for _ in range(30):
                     send(b"\r")
                     _, details = expect(rb"\bPID (\d+)\b", "process details", start)
-                    # Let WinPTY finish emitting the details redraw before checking the list.
                     time.sleep(0.2)
                     start = sum(map(len, chunks))
                     send(b"\x1b")

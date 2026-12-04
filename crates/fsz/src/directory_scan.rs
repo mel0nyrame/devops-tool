@@ -78,7 +78,6 @@ impl ScanBoundary {
         }
         #[cfg(windows)]
         {
-            // Skip junctions, volume mount points, and other directory reparse points.
             const DIRECTORY: u32 = 0x10;
             const REPARSE_POINT: u32 = 0x400;
             let mask = DIRECTORY | REPARSE_POINT;
@@ -118,7 +117,6 @@ pub(crate) fn scan_directory(
             .to_string_lossy()
             .into_owned();
 
-        // This probe supplies the row's type; measure_path probes again for measurement.
         let metadata = match fs::symlink_metadata(&entry_path) {
             Ok(metadata) => metadata,
 
@@ -172,12 +170,6 @@ pub(crate) fn scan_directory(
                 });
             }
 
-            /*
-             * Don't show these in the normal output.
-             *
-             * This keeps `/` clean and avoids bogus values from
-             * virtual filesystems such as /proc.
-             */
             Ok(
                 MeasureResult::MountedFs
                 | MeasureResult::Symlink
@@ -196,7 +188,6 @@ pub(crate) fn scan_directory(
             }
 
             Err(_) => {
-                // Ignore unreadable/transient special entries.
             }
         }
     }
@@ -227,14 +218,6 @@ fn measure_path(
 
     let file_type = metadata.file_type();
 
-    /*
-     * Never follow symlinks during recursive scans.
-     *
-     * This also avoids cycles such as:
-     *
-     * a -> b
-     * b -> a
-     */
     if file_type.is_symlink() {
         return Ok(MeasureResult::Symlink);
     }
@@ -315,11 +298,6 @@ fn directory_size(
                 incomplete = true;
             }
 
-            /*
-             * Mounted filesystems, symlinks and special
-             * filesystem objects intentionally contribute
-             * nothing to the size.
-             */
             Ok(
                 MeasureResult::MountedFs
                 | MeasureResult::Symlink

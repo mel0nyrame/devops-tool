@@ -21,7 +21,6 @@ import time
 import unittest
 
 
-# Use the same Ratatui screen reader as the rmem smoke check.
 RATATUI_PTY = runpy.run_path(str(Path(__file__).with_name("rmem-smoke.py")))
 Screen = RATATUI_PTY["Screen"]
 ROWS, COLS = RATATUI_PTY["ROWS"], RATATUI_PTY["COLS"]
@@ -145,7 +144,6 @@ class IsolatedTests(unittest.TestCase):
         return session
 
     def register_absent_bundle(self, bundle_id):
-        # OS-boundary responses; neither file identifies an artifact or grants eligibility.
         records = self.root / "var" / "db" / "lfd-fixtures"
         records.mkdir(parents=True, exist_ok=True)
         (records / f"{bundle_id}.plist").write_bytes(plistlib.dumps({
@@ -321,7 +319,6 @@ class ContainerTests(IsolatedTests):
         receipt = make_receipt(self.root, bundle_id, "Receipt command", "/usr/local")
         make_receipt_bom(receipt, ["bin", "bin/receipt-tool"])
 
-        # Selection must use the fallback command directories even if they are absent from PATH.
         session = self.start()
         session.search(bundle_id)
         session.expect("Related items")
@@ -1414,7 +1411,6 @@ class FixtureTests(IsolatedTests):
         apps = self.root / "System" / "Applications" / "Utilities"
         bundle = make_app(apps, "Internal.app", "Named Tool", "org.lfd.named", binary_plist=True)
         make_app(apps, "Other.app", "Other Tool", "org.lfd.named.extra")
-        # Negative supplemental results must not override an app found on disk.
         self.register_absent_bundle("org.lfd.named")
         preference = self.home / "Library" / "Preferences" / "org.lfd.named.plist"
         preference.parent.mkdir(parents=True)

@@ -77,7 +77,6 @@ pub fn fuzzy(locations: &Locations, query: &str) -> Report {
             if contains(stem)
                 && let Some(item) = data_item(entry, dir.kind, &mut issues)
             {
-                // Filters likely ID keys, not ordinary dotted filenames or app names.
                 let identifier_key = (stem != name || !item.file_type.is_file())
                     && stem.splitn(3, '.').count() == 3
                     && looks_like_bundle_id(stem);
@@ -123,7 +122,6 @@ fn scan_until(locations: &Locations, mut budget_expired: impl FnMut() -> bool) -
             continue;
         };
         for entry in entries {
-            // One lookahead distinguishes an exhausted budget from an exhausted directory.
             if seen == MAX_DATA_ENTRIES {
                 limit = Some(ScanLimit::Count);
                 break 'roots;
@@ -214,7 +212,6 @@ mod tests {
         };
         fs::create_dir_all(locations.home.join(CACHES).join("org.lfd.budget")).unwrap();
 
-        // Allow data enumeration but run out of time before the first program check.
         let mut expired = [false, false, false, false, true].into_iter();
         let report = scan_until(&locations, || expired.next().unwrap());
         assert!(matches!(

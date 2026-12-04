@@ -93,7 +93,6 @@ pub fn find(locations: &Locations, query: &str, issues: &mut Vec<CheckIssue>) ->
 #[derive(Default)]
 pub struct ReceiptInspection {
     pub items: Vec<Item>,
-    // A receipt is a source of leads, not a check for absence of the application.
     pub program_check: Option<MainProgram>,
 }
 
@@ -241,7 +240,6 @@ impl RecordedMetadata {
 }
 
 fn bom_checksum(bytes: &[u8]) -> u32 {
-    // BOM regular-file checksums use POSIX cksum: CRC-32 with the length folded in.
     let mut crc = 0u32;
     let length_bytes = bytes.len().to_le_bytes();
     let length = length_bytes
@@ -293,7 +291,6 @@ fn scope_paths(
         .join(prefix.strip_prefix("/").unwrap_or(prefix));
     let application_dirs = locations.application_dirs();
 
-    // Give lsbom the already opened receipt; it cannot reopen a replacement path.
     let mut lsbom = Command::new("/usr/bin/lsbom")
         .args(["-p", "FMcs", "/dev/fd/0"])
         .stdin(file)
@@ -321,7 +318,6 @@ fn scope_paths(
         if quoted_path == "\".\"" {
             return Ok(());
         }
-        // lsbom adds outer quotes but leaves literal quotes in the pathname.
         let relative = quoted_path
             .strip_prefix("\"./")
             .and_then(|line| line.strip_suffix('"'))

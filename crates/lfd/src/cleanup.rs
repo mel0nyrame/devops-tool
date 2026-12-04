@@ -188,7 +188,6 @@ struct Account {
 
 impl Account {
     fn current() -> io::Result<Self> {
-        // SAFETY: these functions simply read the process credentials.
         let (uid, euid, gid, egid) = unsafe {
             (
                 libc::getuid(),
@@ -280,7 +279,6 @@ fn entry_name(name: &OsStr) -> io::Result<CString> {
 }
 
 fn open_entry(parent: &File, name: &CStr, flags: libc::c_int) -> io::Result<File> {
-    // SAFETY: the directory FD and terminated name remain valid through openat.
     let fd = unsafe {
         libc::openat(
             parent.as_raw_fd(),
@@ -296,13 +294,11 @@ fn open_entry(parent: &File, name: &CStr, flags: libc::c_int) -> io::Result<File
             error
         });
     }
-    // SAFETY: successful openat returned a new owned FD.
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
 fn entry_metadata(parent: &File, name: &CStr) -> io::Result<libc::stat> {
     let mut metadata = MaybeUninit::uninit();
-    // SAFETY: the directory FD and terminated name are valid, and metadata is a writable stat.
     let result = unsafe {
         libc::fstatat(
             parent.as_raw_fd(),
@@ -314,7 +310,6 @@ fn entry_metadata(parent: &File, name: &CStr) -> io::Result<libc::stat> {
     if result == -1 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: fstatat initialized metadata on success.
     Ok(unsafe { metadata.assume_init() })
 }
 
@@ -358,7 +353,6 @@ fn cleanup_home(locations: &Locations, account: Account) -> io::Result<PathBuf> 
     let mut record = MaybeUninit::uninit();
     let mut entry = std::ptr::null_mut();
     let mut fields = [0u8; 16 * 1024];
-    // SAFETY: the record, result pointer and buffer are writable for the duration of getpwuid_r.
     let result = unsafe {
         libc::getpwuid_r(
             account.uid,
@@ -377,7 +371,6 @@ fn cleanup_home(locations: &Locations, account: Account) -> io::Result<PathBuf> 
             "找不到当前用户的 macOS 账户"
         ));
     }
-    // SAFETY: a non-null result points to the record initialized by getpwuid_r.
     let entry = unsafe { record.assume_init() };
     if entry.pw_uid != account.uid || entry.pw_dir.is_null() {
         return Err(diagnostic!(
@@ -385,7 +378,6 @@ fn cleanup_home(locations: &Locations, account: Account) -> io::Result<PathBuf> 
             "macOS 账户没有主目录"
         ));
     }
-    // SAFETY: pw_dir points to a terminated field in the still-live fields buffer.
     let home = Path::new(OsStr::from_bytes(
         unsafe { CStr::from_ptr(entry.pw_dir) }.to_bytes(),
     ));
@@ -487,8 +479,6 @@ fn move_one(locations: &Locations, item: &Item, account: Account, home: &Path) -
             &error,
         ));
     }
-    // SAFETY: both directory FDs and the terminated filename remain valid for the call.
-    // RENAME_EXCL cannot replace an existing Trash item and does not fall back to copying.
     let result = unsafe {
         libc::renameatx_np(
             parent.as_raw_fd(),

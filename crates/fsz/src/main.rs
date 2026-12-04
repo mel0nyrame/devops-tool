@@ -18,13 +18,10 @@ const BAR_WIDTH: usize = 18;
 fn main() {
     let mut args = env::args_os();
 
-    // Skip executable name.
     args.next();
 
-    // `fsz` == `fsz .`
     let input = args.next().unwrap_or_else(|| ".".into());
 
-    // Only one positional argument is supported.
     if args.next().is_some() {
         print_usage();
     }
@@ -122,14 +119,6 @@ fn print_directory_overview(path: &Path) -> io::Result<()> {
 }
 
 fn print_directory_entries(path: &Path, mut entries: Vec<EntryInfo>) {
-    /*
-     * Sort:
-     *
-     *   1. Measured entries first
-     *   2. Largest -> smallest
-     *   3. Equal sizes -> alphabetical
-     *   4. Permission-denied entries at the bottom
-     */
     entries.sort_by(|a, b| {
         b.measured_size().cmp(&a.measured_size())
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
@@ -147,17 +136,6 @@ fn print_directory_entries(path: &Path, mut entries: Vec<EntryInfo>) {
 
     let mut table = Table::new();
 
-    /*
-     * UTF8_FULL_CONDENSED:
-     *
-     * Keeps:
-     *   - outer border
-     *   - header separator
-     *   - columns
-     *
-     * Removes:
-     *   - separator between every data row
-     */
     table
         .load_style(
             UTF8_FULL_CONDENSED.with_rounded_corners()
@@ -173,9 +151,6 @@ fn print_directory_entries(path: &Path, mut entries: Vec<EntryInfo>) {
         "USAGE",
     ]);
 
-    /*
-     * Right-align numeric columns.
-     */
     for index in [1, 2] {
         if let Some(column) = table.column_mut(index) {
             column.set_cell_alignment(CellAlignment::Right);
@@ -264,12 +239,6 @@ fn find_similar_path(
         return None;
     }
 
-    /*
-     * Preserve how the user wrote the path:
-     *
-     * .flods       -> .folds
-     * src/mian.rs  -> src/main.rs
-     */
     if parent == Path::new("")
         || parent == Path::new(".")
     {
@@ -334,14 +303,6 @@ fn damerau_levenshtein(
                             + cost
                     );
 
-            /*
-             * Adjacent transposition:
-             *
-             * flods
-             * folds
-             *
-             * lo -> ol
-             */
             if i > 1
                 && j > 1
                 && a[i - 1] == b[j - 2]

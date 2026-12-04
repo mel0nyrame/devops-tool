@@ -119,7 +119,6 @@ def smoke(binary):
         send(pid.encode() + b"\r")
         expect(r"filter: " + pid + r"\b[^\n]*gg/G first/last", "PID filter shortcut hint")
 
-        # Search is substring-based, so more than one row can match a PID.
         for _ in range(30):
             send(b"\r")
             details = expect(r"· PID (\d+)\b[\s\S]*?Enter / Esc / q  close", "process details")

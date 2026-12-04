@@ -54,7 +54,6 @@ macro_rules! tr {
 }
 pub(crate) use tr;
 
-// Keep the original I/O error kind. Translate lfd messages where they are displayed.
 #[cfg(target_os = "macos")]
 #[derive(Debug)]
 pub struct Diagnostic {

@@ -172,7 +172,6 @@ fn find_cask(
 ) -> PackageScan {
     let mut scan = PackageScan::default();
     let receipt = cask.join(".metadata").join(INSTALL_RECEIPT);
-    // A cask identified by name needs its record to locate the program.
     let Some((record, source, file_type)) =
         installation_record(&receipt, receipt_bundle_id, true, issues)
     else {
@@ -488,7 +487,6 @@ fn installation_record(
 ) -> Option<(Retained<NSDictionary>, Retained<NSDictionary>, fs::FileType)> {
     let (record, file_type) = match read_installation_record(path) {
         Ok(record) => record,
-        // A missing receipt is only an issue after identifying the installation.
         Err(error)
             if error.kind() == io::ErrorKind::NotFound
                 && (!missing_is_issue || receipt_bundle_id.is_some()) =>
