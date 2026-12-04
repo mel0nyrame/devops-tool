@@ -55,33 +55,11 @@ fn main() {
         }
     };
 
-    if metadata.file_type().is_symlink() {
-        match fs::metadata(path) {
-            Ok(target_metadata) if target_metadata.is_file() => {
-                println!("{}", format_size(target_metadata.len()));
-            }
-
-            Ok(target_metadata) if target_metadata.is_dir() => {
-                if let Err(err) = print_directory_overview(path) {
-                    exit_with_error(path, err);
-                }
-            }
-
-            Ok(_) => {
-                eprintln!(
-                    "fsz: '{}': unsupported file type",
-                    path.display()
-                );
-                std::process::exit(1);
-            }
-
-            Err(err) => {
-                exit_with_error(path, err);
-            }
-        }
-
-        return;
-    }
+    let metadata = if metadata.file_type().is_symlink() {
+        fs::metadata(path).unwrap_or_else(|err| exit_with_error(path, err))
+    } else {
+        metadata
+    };
 
     if metadata.is_file() {
         println!("{}", format_size(metadata.len()));
@@ -153,27 +131,8 @@ fn print_directory_entries(path: &Path, mut entries: Vec<EntryInfo>) {
      *   4. Permission-denied entries at the bottom
      */
     entries.sort_by(|a, b| {
-        match (a.measured_size(), b.measured_size()) {
-            (Some(a_size), Some(b_size)) => {
-                b_size
-                    .cmp(&a_size)
-                    .then_with(|| {
-                        a.name
-                            .to_lowercase()
-                            .cmp(&b.name.to_lowercase())
-                    })
-            }
-
-            (Some(_), None) => std::cmp::Ordering::Less,
-
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-
-            (None, None) => {
-                a.name
-                    .to_lowercase()
-                    .cmp(&b.name.to_lowercase())
-            }
-        }
+        b.measured_size().cmp(&a.measured_size())
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 
     let total = entries
@@ -217,96 +176,39 @@ fn print_directory_entries(path: &Path, mut entries: Vec<EntryInfo>) {
     /*
      * Right-align numeric columns.
      */
-    if let Some(column) = table.column_mut(1) {
-        column.set_cell_alignment(
-            CellAlignment::Right
-        );
-    }
-
-    if let Some(column) = table.column_mut(2) {
-        column.set_cell_alignment(
-            CellAlignment::Right
-        );
+    for index in [1, 2] {
+        if let Some(column) = table.column_mut(index) {
+            column.set_cell_alignment(CellAlignment::Right);
+        }
     }
 
     for entry in &entries {
-        let name_cell = if entry.is_dir() {
-            Cell::new(entry.display_name())
-                .fg(Color::Blue)
-        } else {
-            Cell::new(entry.display_name())
-        };
-
-        match entry.kind {
-            EntryKind::Exact { size, .. } => {
-                let share =
-                    calculate_share(size, total);
-
-                table.add_row(vec![
-                    name_cell,
-
-                    Cell::new(
-                        format_size(size)
-                    ),
-
-                    Cell::new(
-                        format_percentage(
-                            share * 100.0
-                        )
-                    ),
-
-                    Cell::new(
-                        make_bar(share),
-                    )
-                    .fg(Color::Green),
-                ]);
-            }
-
+        let mut name = Cell::new(entry.display_name());
+        if entry.is_dir() {
+            name = name.fg(Color::Blue);
+        }
+        let (size, size_cell) = match entry.kind {
+            EntryKind::Exact { size, .. } => (size, Cell::new(format_size(size))),
             EntryKind::Partial { size, .. } => {
-                let share =
-                    calculate_share(size, total);
-
-                /*
-                 * `~` means this is only the size that
-                 * could be measured successfully.
-                 */
-                table.add_row(vec![
-                    name_cell,
-
-                    Cell::new(format!(
-                        "~{}",
-                        format_size(size)
-                    ))
-                    .fg(Color::Yellow),
-
-                    Cell::new(
-                        format_percentage(
-                            share * 100.0
-                        )
-                    ),
-
-                    Cell::new(
-                        make_bar(share)
-                    )
-                    .fg(Color::Green),
-                ]);
+                (size, Cell::new(format!("~{}", format_size(size))).fg(Color::Yellow))
             }
-
             EntryKind::PermissionDenied { .. } => {
                 table.add_row(vec![
-                    name_cell,
-
+                    name,
                     Cell::new("—"),
-
                     Cell::new("—"),
-
-                    Cell::new(
-                        "permission denied"
-                    )
-                    .fg(Color::Yellow),
+                    Cell::new("permission denied").fg(Color::Yellow),
                 ]);
+                continue;
             }
-        }
+        };
+        let share = calculate_share(size, total);
+        table.add_row(vec![
+            name,
+            size_cell,
+            Cell::new(format_percentage(share * 100.0)),
+            Cell::new(make_bar(share)).fg(Color::Green),
+        ]);
     }
 
     println!("{table}");
@@ -325,28 +227,9 @@ fn print_directory_entries(path: &Path, mut entries: Vec<EntryInfo>) {
 
     let denied_count = entries.len() - measured_count;
 
-    if denied_count == 0 {
-        println!(
-            "{} item{}",
-            measured_count,
-            if measured_count == 1 {
-                ""
-            } else {
-                "s"
-            }
-        );
-    } else {
-        println!(
-            "{} item{} · {} denied",
-            measured_count,
-            if measured_count == 1 {
-                ""
-            } else {
-                "s"
-            },
-            denied_count,
-        );
-    }
+    let suffix = if measured_count == 1 { "" } else { "s" };
+    let denied = if denied_count == 0 { String::new() } else { format!(" · {denied_count} denied") };
+    println!("{measured_count} item{suffix}{denied}");
 }
 
 fn calculate_share(size: u64, total: u64) -> f64 {
@@ -367,48 +250,13 @@ fn find_similar_path(
         .parent()
         .unwrap_or_else(|| Path::new("."));
 
-    let entries =
-        fs::read_dir(parent).ok()?;
-
-    let mut best_match:
-        Option<(usize, PathBuf)> = None;
-
-    for entry in entries.flatten() {
-        let candidate_name =
-            entry.file_name();
-
-        let candidate =
-            candidate_name.to_string_lossy();
-
-        let distance =
-            damerau_levenshtein(
-                &file_name,
-                &candidate,
-            );
-
-        match &best_match {
-            None => {
-                best_match = Some((
-                    distance,
-                    entry.path(),
-                ));
-            }
-
-            Some((best_distance, _))
-                if distance < *best_distance =>
-            {
-                best_match = Some((
-                    distance,
-                    entry.path(),
-                ));
-            }
-
-            _ => {}
-        }
-    }
-
-    let (distance, candidate) =
-        best_match?;
+    let (distance, candidate) = fs::read_dir(parent).ok()?
+        .flatten()
+        .map(|entry| {
+            let distance = damerau_levenshtein(&file_name, &entry.file_name().to_string_lossy());
+            (distance, entry.path())
+        })
+        .min_by_key(|(distance, _)| *distance)?;
 
     if distance >
         allowed_distance(&file_name)
