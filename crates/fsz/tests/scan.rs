@@ -21,6 +21,23 @@ fn scan_output(path: &Path) -> String {
 }
 
 #[test]
+fn missing_bare_name_suggests_a_sibling_without_changing_exit_status() {
+    let path = std::env::temp_dir().join(format!("fsz-suggestion-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let fixture = Fixture(path);
+    fs::write(fixture.0.join("report"), []).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_fsz"))
+        .current_dir(&fixture.0)
+        .arg("reprot")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.lines().any(|line| line == "Did you mean 'report'?"), "{stderr}");
+}
+
+#[test]
 fn directory_overview_excludes_links_from_rows_and_total() {
     let fixture = std::env::temp_dir().join(format!("fsz-scan-{}", std::process::id()));
     fs::create_dir(&fixture).unwrap();

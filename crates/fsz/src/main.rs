@@ -223,6 +223,7 @@ fn find_similar_path(
 
     let parent = path
         .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
 
     let (distance, candidate) = fs::read_dir(parent).ok()?
@@ -239,8 +240,7 @@ fn find_similar_path(
         return None;
     }
 
-    if parent == Path::new("")
-        || parent == Path::new(".")
+    if parent == Path::new(".")
     {
         Some(PathBuf::from(
             candidate.file_name()?
