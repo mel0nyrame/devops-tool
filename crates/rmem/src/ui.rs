@@ -43,58 +43,24 @@ fn draw_memory_gauges(frame: &mut Frame, memory: MemorySummary, area: Rect) {
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
         .split(area);
 
-    let memory_ratio = ratio(used_memory, total_memory);
-
-    let memory_label = if total_memory == 0 {
-        "n/a".into()
-    } else {
-        format!(
-            "{} / {}  {:>5.1}%",
-            format::bytes(used_memory),
-            format::bytes(total_memory),
-            memory_ratio * 100.0
-        )
-    };
-
-    let memory = Gauge::default()
-        .block(panel(" RAM "))
-        .gauge_style(
-            Style::default()
-                .fg(usage_color(memory_ratio * 100.0))
-                .add_modifier(Modifier::BOLD),
-        )
-        .ratio(memory_ratio)
-        .label(memory_label);
-
-    frame.render_widget(memory, columns[0]);
-
-    let swap_ratio = ratio(used_swap, total_swap);
-    let swap_label = if total_swap == 0 {
-        "n/a".to_string()
-    } else {
-        format!(
-            "{} / {}  {:>5.1}%",
-            format::bytes(used_swap),
-            format::bytes(total_swap),
-            swap_ratio * 100.0
-        )
-    };
-
-    #[cfg(windows)]
-    let swap_title = " SWAP (EST.) ";
-    #[cfg(not(windows))]
-    let swap_title = " SWAP ";
-    let swap = Gauge::default()
-        .block(panel(swap_title))
-        .gauge_style(
-            Style::default()
-                .fg(usage_color(swap_ratio * 100.0))
-                .add_modifier(Modifier::BOLD),
-        )
-        .ratio(swap_ratio)
-        .label(swap_label);
-
-    frame.render_widget(swap, columns[1]);
+    let swap_title = if cfg!(windows) { " SWAP (EST.) " } else { " SWAP " };
+    for (area, title, used, total) in [
+        (columns[0], " RAM ", used_memory, total_memory),
+        (columns[1], swap_title, used_swap, total_swap),
+    ] {
+        let fraction = ratio(used, total);
+        let label = if total == 0 {
+            "n/a".into()
+        } else {
+            format!("{} / {}  {:>5.1}%", format::bytes(used), format::bytes(total), fraction * 100.0)
+        };
+        let gauge = Gauge::default()
+            .block(panel(title))
+            .gauge_style(Style::default().fg(usage_color(fraction * 100.0)).add_modifier(Modifier::BOLD))
+            .ratio(fraction)
+            .label(label);
+        frame.render_widget(gauge, area);
+    }
 }
 
 fn draw_process_table(frame: &mut Frame, app: &App, area: Rect, offset: &mut usize) {

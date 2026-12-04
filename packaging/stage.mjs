@@ -1,4 +1,3 @@
-// Stage one npm package per name/version from the native Release assets.
 import { copyFile, chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 

@@ -12,7 +12,6 @@ case "$(uname -s):$(uname -m)" in
   *) echo 'Unsupported platform' >&2; exit 1 ;;
 esac
 if [ "$version" = latest ]; then
-  # Pin latest to one Release before fetching assets.
   release=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
   version=${release##*/}
 fi

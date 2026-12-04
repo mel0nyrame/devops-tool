@@ -57,7 +57,6 @@ impl Locations {
             use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
             let mut bytes = [0_u8; libc::PATH_MAX as usize];
-            // SAFETY: confstr may write at most bytes.len() bytes into this buffer.
             let length = unsafe {
                 libc::confstr(
                     libc::_CS_DARWIN_USER_TEMP_DIR,
@@ -86,7 +85,6 @@ impl Locations {
                     "macOS 未返回可用的用户临时目录"
                 ));
             }
-            // macOS can return its built-in /var alias. Do not resolve any other links.
             Ok(match path.strip_prefix("/var") {
                 Ok(relative) => Path::new("/private/var").join(relative),
                 Err(_) => path.to_path_buf(),

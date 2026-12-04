@@ -172,7 +172,6 @@ fn find_cask(
 ) -> PackageScan {
     let mut scan = PackageScan::default();
     let receipt = cask.join(".metadata").join(INSTALL_RECEIPT);
-    // A cask identified by name needs its record to locate the program.
     let Some((record, source, file_type)) =
         installation_record(&receipt, receipt_bundle_id, true, issues)
     else {
@@ -234,11 +233,7 @@ fn find_cask(
                 }
             }
         }
-        Err(error) => issues.push(CheckIssue {
-            source: SOURCE,
-            path: receipt.clone(),
-            error,
-        }),
+        Err(error) => issues.push(SOURCE.issue(receipt.clone(), error)),
     }
     scan.records
         .push(record_item(receipt, HomebrewKind::Cask, file_type));
@@ -492,7 +487,6 @@ fn installation_record(
 ) -> Option<(Retained<NSDictionary>, Retained<NSDictionary>, fs::FileType)> {
     let (record, file_type) = match read_installation_record(path) {
         Ok(record) => record,
-        // A missing receipt is only an issue after identifying the installation.
         Err(error)
             if error.kind() == io::ErrorKind::NotFound
                 && (!missing_is_issue || receipt_bundle_id.is_some()) =>
@@ -500,11 +494,7 @@ fn installation_record(
             return None;
         }
         Err(error) => {
-            issues.push(CheckIssue {
-                source: SOURCE,
-                path: path.to_path_buf(),
-                error,
-            });
+            issues.push(SOURCE.issue(path, error));
             return None;
         }
     };
@@ -554,11 +544,7 @@ fn read_installation_record(path: &Path) -> io::Result<(Retained<NSDictionary>, 
 }
 
 fn record_issue(path: &Path, error: io::Error, issues: &mut Vec<CheckIssue>) {
-    issues.push(CheckIssue {
-        source: SOURCE,
-        path: path.to_path_buf(),
-        error,
-    });
+    issues.push(SOURCE.issue(path, error));
 }
 
 fn command_item(

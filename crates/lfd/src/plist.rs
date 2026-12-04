@@ -20,7 +20,6 @@ pub fn read_dictionary(path: &Path) -> io::Result<Retained<NSDictionary>> {
 pub fn parse_dictionary(bytes: &[u8]) -> io::Result<Retained<NSDictionary>> {
     autoreleasepool(|_| {
         let data = NSData::with_bytes(bytes);
-        // SAFETY: The optional output format pointer is null.
         let plist = unsafe {
             NSPropertyListSerialization::propertyListWithData_options_format_error(
                 &data,

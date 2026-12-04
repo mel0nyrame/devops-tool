@@ -30,7 +30,6 @@ impl<W: Write> ScanStatus<W> {
             return;
         }
 
-        // The line is ASCII and can only grow as the count increases.
         let line = format!("\rScanning... {} entries visited", self.entries);
         self.displayed_width = line.len() - 1;
         self.last_update = now;
