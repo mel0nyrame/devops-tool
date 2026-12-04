@@ -46,11 +46,7 @@ pub(super) fn find(
                 sources.push((path, ArtifactKind::ExtensionSource));
             }
             Ok(_) => {}
-            Err(error) => issues.push(CheckIssue {
-                source: CheckSource::ReferenceContent,
-                path,
-                error,
-            }),
+            Err(error) => issues.push(CheckSource::ReferenceContent.issue(path, error)),
         }
     }
 
@@ -80,11 +76,7 @@ pub(super) fn find(
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => issues.push(CheckIssue {
-                source: CheckSource::ReferenceContent,
-                path,
-                error,
-            }),
+            Err(error) => issues.push(CheckSource::ReferenceContent.issue(path, error)),
         }
     }
     items

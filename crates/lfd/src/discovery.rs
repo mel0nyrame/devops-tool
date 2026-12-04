@@ -164,6 +164,16 @@ pub enum CheckSource {
     ReferenceContent,
 }
 
+impl CheckSource {
+    pub fn issue(self, path: impl Into<PathBuf>, error: io::Error) -> CheckIssue {
+        CheckIssue {
+            source: self,
+            path: path.into(),
+            error,
+        }
+    }
+}
+
 pub struct CheckIssue {
     pub source: CheckSource,
     pub path: PathBuf,
@@ -514,11 +524,7 @@ fn path_command_dirs(locations: &Locations, issues: &mut Vec<CheckIssue>) -> Vec
             match std::env::current_dir() {
                 Ok(current) => Some(current.join(directory)),
                 Err(error) => {
-                    issues.push(CheckIssue {
-                        source: CheckSource::PathCommand,
-                        path: directory,
-                        error,
-                    });
+                    issues.push(CheckSource::PathCommand.issue(directory, error));
                     None
                 }
             }
@@ -559,11 +565,7 @@ pub fn checked_metadata(
         Ok(metadata) => Some(metadata),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => {
-            issues.push(CheckIssue {
-                source,
-                path: path.to_path_buf(),
-                error,
-            });
+            issues.push(source.issue(path, error));
             None
         }
     }
@@ -637,11 +639,7 @@ fn matching_applications(
                 }
                 Ok(_) => continue,
                 Err(error) => {
-                    issues.push(CheckIssue {
-                        source: CheckSource::Applications,
-                        path,
-                        error,
-                    });
+                    issues.push(CheckSource::Applications.issue(path, error));
                     continue;
                 }
             };
@@ -691,11 +689,7 @@ pub fn bundle_metadata(path: &Path, issues: &mut Vec<CheckIssue>) -> Option<Bund
         }
         Err(error) => error,
     };
-    issues.push(CheckIssue {
-        source: CheckSource::BundleMetadata,
-        path: metadata_path,
-        error,
-    });
+    issues.push(CheckSource::BundleMetadata.issue(metadata_path, error));
     None
 }
 
@@ -741,11 +735,7 @@ fn user_data_dirs(locations: &Locations, issues: &mut Vec<CheckIssue>) -> Vec<Us
     let temp_dir = match locations.user_temp_dir() {
         Ok(path) => Some((path, ArtifactKind::TemporaryData, None)),
         Err(error) => {
-            issues.push(CheckIssue {
-                source: CheckSource::UserData,
-                path: PathBuf::from("DARWIN_USER_TEMP_DIR"),
-                error,
-            });
+            issues.push(CheckSource::UserData.issue(PathBuf::from("DARWIN_USER_TEMP_DIR"), error));
             None
         }
     };
@@ -888,20 +878,14 @@ fn find_artifacts(
                                         in_cleanup_scope: file_type.is_file() || file_type.is_dir(),
                                     });
                                 }
-                                Err(error) => issues.push(CheckIssue {
-                                    source: CheckSource::UserData,
-                                    path: child.path(),
-                                    error,
-                                }),
+                                Err(error) => {
+                                    issues.push(CheckSource::UserData.issue(child.path(), error))
+                                }
                             }
                         }
                     }
                 }
-                Err(error) => issues.push(CheckIssue {
-                    source: CheckSource::UserData,
-                    path: entry.path(),
-                    error,
-                }),
+                Err(error) => issues.push(CheckSource::UserData.issue(entry.path(), error)),
             }
         }
     }
@@ -981,11 +965,7 @@ pub fn entries(
     for entry in entries {
         match entry {
             Ok(entry) => readable.push(entry),
-            Err(error) => issues.push(CheckIssue {
-                source,
-                path: path.to_path_buf(),
-                error,
-            }),
+            Err(error) => issues.push(source.issue(path, error)),
         }
     }
     readable.sort_by_key(fs::DirEntry::file_name);
@@ -1001,11 +981,7 @@ fn open_entries(
         Ok(entries) => Some(entries),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => {
-            issues.push(CheckIssue {
-                source,
-                path: path.to_path_buf(),
-                error,
-            });
+            issues.push(source.issue(path, error));
             None
         }
     }

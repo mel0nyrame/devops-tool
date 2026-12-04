@@ -234,11 +234,7 @@ fn find_cask(
                 }
             }
         }
-        Err(error) => issues.push(CheckIssue {
-            source: SOURCE,
-            path: receipt.clone(),
-            error,
-        }),
+        Err(error) => issues.push(SOURCE.issue(receipt.clone(), error)),
     }
     scan.records
         .push(record_item(receipt, HomebrewKind::Cask, file_type));
@@ -500,11 +496,7 @@ fn installation_record(
             return None;
         }
         Err(error) => {
-            issues.push(CheckIssue {
-                source: SOURCE,
-                path: path.to_path_buf(),
-                error,
-            });
+            issues.push(SOURCE.issue(path, error));
             return None;
         }
     };
@@ -554,11 +546,7 @@ fn read_installation_record(path: &Path) -> io::Result<(Retained<NSDictionary>, 
 }
 
 fn record_issue(path: &Path, error: io::Error, issues: &mut Vec<CheckIssue>) {
-    issues.push(CheckIssue {
-        source: SOURCE,
-        path: path.to_path_buf(),
-        error,
-    });
+    issues.push(SOURCE.issue(path, error));
 }
 
 fn command_item(

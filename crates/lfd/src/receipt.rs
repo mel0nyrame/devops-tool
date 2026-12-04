@@ -84,11 +84,7 @@ pub fn find(locations: &Locations, query: &str, issues: &mut Vec<CheckIssue>) ->
                     });
                 }
             }
-            Err(error) => issues.push(CheckIssue {
-                source,
-                path,
-                error,
-            }),
+            Err(error) => issues.push(source.issue(path, error)),
         }
     }
     receipts
@@ -139,11 +135,7 @@ impl Receipt {
         ) {
             Ok(paths) => paths,
             Err(error) => {
-                issues.push(CheckIssue {
-                    source: CheckSource::PackageReceipts,
-                    path: bom,
-                    error,
-                });
+                issues.push(CheckSource::PackageReceipts.issue(bom, error));
                 inspection.note_program_check(MainProgram::Incomplete);
                 return inspection;
             }
@@ -163,11 +155,7 @@ impl Receipt {
                     if is_bundle || is_command {
                         inspection.note_program_check(MainProgram::Incomplete);
                     }
-                    issues.push(CheckIssue {
-                        source: CheckSource::PackageReceiptPaths,
-                        path,
-                        error,
-                    });
+                    issues.push(CheckSource::PackageReceiptPaths.issue(path, error));
                     continue;
                 }
             };
@@ -187,11 +175,7 @@ impl Receipt {
                     }
                     Err(error) => {
                         inspection.note_program_check(MainProgram::Incomplete);
-                        issues.push(CheckIssue {
-                            source: CheckSource::PackageReceiptPaths,
-                            path,
-                            error,
-                        });
+                        issues.push(CheckSource::PackageReceiptPaths.issue(path, error));
                         continue;
                     }
                 }

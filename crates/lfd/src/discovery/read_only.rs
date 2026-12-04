@@ -136,11 +136,7 @@ fn scan_until(locations: &Locations, mut budget_expired: impl FnMut() -> bool) -
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
-                    issues.push(CheckIssue {
-                        source: CheckSource::UserData,
-                        path: path.clone(),
-                        error,
-                    });
+                    issues.push(CheckSource::UserData.issue(path.clone(), error));
                     continue;
                 }
             };
@@ -247,11 +243,7 @@ fn data_item(
             in_cleanup_scope: false,
         }),
         Err(error) => {
-            issues.push(CheckIssue {
-                source: CheckSource::UserData,
-                path,
-                error,
-            });
+            issues.push(CheckSource::UserData.issue(path, error));
             None
         }
     }
