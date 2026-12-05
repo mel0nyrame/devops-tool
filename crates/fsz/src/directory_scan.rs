@@ -331,16 +331,38 @@ fn directory_size(
 mod tests {
     use super::*;
 
+    struct Fixture(std::path::PathBuf);
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn vanished_child_marks_its_directory_partial() -> io::Result<()> {
+        let path = std::env::temp_dir().join(format!("fsz-vanished-{}", std::process::id()));
+        fs::create_dir(&path)?;
+        let fixture = Fixture(path);
+        let sub = fixture.0.join("sub");
+        fs::create_dir(&sub)?;
+        let child = sub.join("gone");
+        fs::write(&child, [0; 5])?;
+        let mut visits = 0;
+        let entries = scan_directory(&fixture.0, &mut || {
+            visits += 1;
+            if visits == 2 {
+                fs::remove_file(&child).unwrap();
+            }
+        })?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "sub");
+        assert!(matches!(entries[0].kind, EntryKind::Partial { size: 0, is_dir: true }));
+        Ok(())
+    }
+
     #[test]
     fn visits_each_discovered_entry_once() -> io::Result<()> {
-        struct Fixture(std::path::PathBuf);
-
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-
         let path = std::env::temp_dir().join(format!("fsz-visits-{}", std::process::id()));
         fs::create_dir(&path)?;
         let fixture = Fixture(path);

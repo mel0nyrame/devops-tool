@@ -290,14 +290,16 @@ impl App {
 
     fn restore_selection(&mut self, pid: Option<u32>) {
         let visible = self.visible_processes();
-        self.selected_row = pid
-            .and_then(|pid| visible.iter().position(|process| process.pid == pid))
-            .or_else(|| {
-                visible
-                    .len()
-                    .checked_sub(1)
-                    .map(|last| self.selected_row.unwrap_or(0).min(last))
-            });
+        let matching_row = pid.and_then(|pid| visible.iter().position(|process| process.pid == pid));
+        self.selected_row = matching_row.or_else(|| {
+            visible
+                .len()
+                .checked_sub(1)
+                .map(|last| self.selected_row.unwrap_or(0).min(last))
+        });
+        if matching_row.is_none() {
+            self.show_details = false;
+        }
     }
 }
 
@@ -373,6 +375,24 @@ mod tests {
         press(&mut app, KeyCode::Esc);
         assert!(app.details_process().is_none());
         assert_eq!(app.selected_process().unwrap().pid, 22);
+    }
+
+    #[test]
+    fn refresh_closes_details_if_the_pid_leaves_the_filtered_list() {
+        for remaining in [vec![], vec![process(22, 10, "serve ui")]] {
+            let mut app = App::default();
+            app.apply_snapshot(vec![process(11, 50, "serve api")]);
+            search(&mut app, "serve");
+            press(&mut app, KeyCode::Enter);
+            assert_eq!(app.details_process().unwrap().pid, 11);
+
+            app.apply_snapshot(vec![process(22, 90, "serve ui"), process(11, 30, "serve updated")]);
+            assert_eq!(app.details_process().unwrap().command, "serve updated");
+            app.apply_snapshot(remaining);
+            assert!(app.details_process().is_none());
+            press(&mut app, KeyCode::Char('q'));
+            assert!(app.should_quit);
+        }
     }
 
     #[test]

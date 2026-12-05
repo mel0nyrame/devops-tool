@@ -35,6 +35,8 @@ cargo run --locked -p rmem
 
 For `gg`, press lowercase `g` twice without pressing another key in between. There is no time limit. `gg` and `G` work only while browsing the process list. They use the current search results and sort order.
 
+During refresh, the details view follows the same PID. If that PID is no longer in the filtered list, `rmem` closes the details and returns to the list.
+
 ## Metrics
 
 - `MEM` is resident process memory: RSS on Unix and working set on Windows. `MEM%` divides it by total physical RAM; `ΔMEM` is the change from the previous refresh.
