@@ -110,6 +110,13 @@ def make_app(directory, filename, name, bundle_id, *, binary_plist=False):
     return bundle
 
 
+def make_cask_receipt(cask, version, artifacts):
+    receipt = cask / ".metadata/INSTALL_RECEIPT.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text(json.dumps({"source": {"version": version}, "uninstall_artifacts": artifacts}))
+    return receipt
+
+
 def make_receipt(root, package_id, name, prefix="/"):
     receipt = root / "private" / "var" / "db" / "receipts" / f"{package_id}.plist"
     receipt.parent.mkdir(parents=True, exist_ok=True)
@@ -142,6 +149,11 @@ class IsolatedTests(unittest.TestCase):
         session = Session(BINARY, self.home, self.root, path_dirs, **options)
         self.addCleanup(session.close)
         return session
+
+    def make_trash(self):
+        trash = self.home / ".Trash"
+        trash.mkdir(mode=0o700)
+        return trash
 
     def register_absent_bundle(self, bundle_id):
         records = self.root / "var" / "db" / "lfd-fixtures"
@@ -245,8 +257,7 @@ class LanguageTests(IsolatedTests):
     def test_localizes_cleanup_actions_and_preserves_default_cancel(self):
         bundle_id = "org.lfd.language"
         container = make_container(self.home, bundle_id)
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         session = self.start(size=(24, 64), locale={"LANG": "zh_CN.UTF-8"}, prompt="查找应用")
         session.search(bundle_id)
         session.expect("残留候选")
@@ -271,8 +282,7 @@ class ContainerTests(IsolatedTests):
         bundle_id = "org.lfd.container"
         container = make_container(self.home, bundle_id)
         (container / "data").write_text("isolated data")
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         session = self.start()
         session.search(bundle_id)
         session.expect(re.escape(str(container)))
@@ -337,11 +347,7 @@ class ContainerTests(IsolatedTests):
         container = make_container(self.home, bundle_id)
         cask = self.root / "opt/homebrew/Caskroom/staged-cask"
         app = make_app(cask / "1.0", "Staged.app", "Staged", bundle_id)
-        receipt = cask / ".metadata/INSTALL_RECEIPT.json"
-        receipt.parent.mkdir()
-        receipt.write_text(json.dumps({"source": {"version": "1.0"}, "uninstall_artifacts": [
-            {"uninstall": [{"quit": bundle_id}]}, {"app": [app.name]},
-        ]}))
+        make_cask_receipt(cask, "1.0", [{"uninstall": [{"quit": bundle_id}]}, {"app": [app.name]}])
 
         session = self.start()
         session.search(bundle_id)
@@ -362,11 +368,7 @@ class ContainerTests(IsolatedTests):
         container = make_container(self.home, bundle_id)
         cask = self.root / "opt/homebrew/Caskroom/staged-cask"
         app = make_app(cask / "1.0", "Staged.app", "Staged", bundle_id)
-        receipt = cask / ".metadata/INSTALL_RECEIPT.json"
-        receipt.parent.mkdir()
-        receipt.write_text(json.dumps({"source": {"version": "1.0"}, "uninstall_artifacts": [
-            {"uninstall": [{"quit": {}}]}, {"app": [app.name]},
-        ]}))
+        receipt = make_cask_receipt(cask, "1.0", [{"uninstall": [{"quit": {}}]}, {"app": [app.name]}])
 
         session = self.start()
         session.search(bundle_id)
@@ -447,8 +449,7 @@ class ContainerTests(IsolatedTests):
     def test_skips_a_container_when_an_app_appears_after_review(self):
         bundle_id = "org.lfd.appappears"
         container = make_container(self.home, bundle_id)
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         session = self.start()
         session.search(bundle_id)
         session.expect("Eligible for preview")
@@ -464,8 +465,7 @@ class ContainerTests(IsolatedTests):
     def test_skips_a_container_when_a_cask_receipt_links_a_staged_app_after_review(self):
         bundle_id = "org.lfd.caskafterreview"
         container = make_container(self.home, bundle_id)
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         package_receipt = make_receipt(self.root, bundle_id, "Cask after review")
         make_receipt_bom(package_receipt, [])
         session = self.start()
@@ -478,11 +478,9 @@ class ContainerTests(IsolatedTests):
 
         cask = self.root / "usr/local/Caskroom/late-cask"
         app = make_app(cask / "1.0", "Late.app", "Late", bundle_id)
-        receipt = cask / ".metadata/INSTALL_RECEIPT.json"
-        receipt.parent.mkdir()
-        receipt.write_text(json.dumps({"source": {"version": "1.0"}, "uninstall_artifacts": [
+        make_cask_receipt(cask, "1.0", [
             {"uninstall": [{"quit": ["org.lfd.other", bundle_id]}]}, {"app": [app.name]},
-        ]}))
+        ])
         session.send(b"\x1b[C\r")
         session.expect("Skipped: main program found")
         session.quit()
@@ -529,8 +527,7 @@ class ContainerTests(IsolatedTests):
             "unreadable": "Permission denied",
             "linked": "symbolic link not followed",
         }
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         for case, reason in cases.items():
             with self.subTest(metadata=case):
                 bundle_id = f"org.lfd.{case}"
@@ -577,8 +574,7 @@ class ContainerTests(IsolatedTests):
             else:
                 path.mkdir(parents=True)
                 (path / "data").write_text("retained")
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         session = self.start()
         session.search(bundle_id)
         for path in unrelated:
@@ -605,8 +601,7 @@ class ContainerTests(IsolatedTests):
             self.assertEqual(data.read_text(), "retained")
 
     def test_rechecks_container_metadata_content_and_identity_after_review(self):
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         for change in ("content", "identity"):
             with self.subTest(change=change):
                 bundle_id = f"org.lfd.changed{change}"
@@ -668,8 +663,7 @@ class TrashTests(IsolatedTests):
         candidate.write_text("selected settings")
         unselected = self.home / "Library" / "Caches" / bundle_id
         unselected.mkdir(parents=True)
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
 
         other_home = self.root / "env-home"
         other_trash = other_home / ".Trash"
@@ -769,8 +763,7 @@ class TrashTests(IsolatedTests):
         preferences.mkdir(parents=True)
         candidate = preferences / f"{bundle_id}.plist"
         candidate.write_text("reviewed file")
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         session = self.start()
         session.search(bundle_id)
         session.expect(re.escape(str(candidate)))
@@ -796,8 +789,7 @@ class TrashTests(IsolatedTests):
         outside = self.root / "outside"
         outside.write_text("outside data")
         (directory / "linked").symlink_to(outside)
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         session = self.start()
         session.search(bundle_id)
         session.expect(re.escape(str(directory)))
@@ -844,8 +836,7 @@ class TrashTests(IsolatedTests):
         candidate = self.home / "Library" / "Preferences" / f"{bundle_id}.plist"
         candidate.parent.mkdir(parents=True)
         candidate.write_text("reviewed settings")
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         existing = trash / candidate.name
         existing.write_text("already in Trash")
         session = self.start()
@@ -960,11 +951,7 @@ class ReadOnlySearchTests(IsolatedTests):
         command.chmod(0o755)
         cask = self.root / "opt/homebrew/Caskroom/editor-cask"
         staged = make_app(cask / "1.0", "Staged.app", "Staged", found[2])
-        cask_receipt = cask / ".metadata/INSTALL_RECEIPT.json"
-        cask_receipt.parent.mkdir()
-        cask_receipt.write_text(json.dumps({"source": {"version": "1.0"}, "uninstall_artifacts": [
-            {"uninstall": [{"quit": found[2]}]}, {"app": [staged.name]},
-        ]}))
+        make_cask_receipt(cask, "1.0", [{"uninstall": [{"quit": found[2]}]}, {"app": [staged.name]}])
         receipt = make_receipt(self.root, found[3], "Editor installer", "/usr/local/bin")
         make_receipt_bom(receipt, [found[1]])
         for identifier in found:
@@ -1895,12 +1882,10 @@ class CommandTests(IsolatedTests):
 
     def test_checks_cask_app_using_local_record_without_following_staged_link(self):
         cask = self.root / "usr/local/Caskroom/cask-new-name"
-        receipt = cask / ".metadata/INSTALL_RECEIPT.json"
-        receipt.parent.mkdir(parents=True)
-        receipt.write_text(json.dumps({"source": {"version": "2.0"}, "uninstall_artifacts": [
+        receipt = make_cask_receipt(cask, "2.0", [
             {"app": ["Original.app", {"target": "Graphical Choice.app"}]},
             {"zap": [{"trash": ["~/donotread"]}]},
-        ]}))
+        ])
         bundle = make_app(self.root / "Applications", "Graphical Choice.app", "Graphical Choice", "org.lfd.cask")
         external = make_app(self.root / "outside", "Unrelated.app", "Unrelated", "org.lfd.unrelated")
         staged = cask / "2.0/Original.app"
@@ -1930,11 +1915,7 @@ class CommandTests(IsolatedTests):
         outside = self.root / "outside-executable"
         outside.write_text("not installed by the cask")
         outside.chmod(0o755)
-        receipt = cask / ".metadata/INSTALL_RECEIPT.json"
-        receipt.parent.mkdir()
-        receipt.write_text(json.dumps({"source": {"version": "2.0"}, "uninstall_artifacts": [
-            {"binary": [str(binary)]}, {"binary": [str(outside)]},
-        ]}))
+        receipt = make_cask_receipt(cask, "2.0", [{"binary": [str(binary)]}, {"binary": [str(outside)]}])
         session = self.start()
         session.search(cask.name)
         session.expect("Main program found")
@@ -1973,11 +1954,7 @@ class CommandTests(IsolatedTests):
 
     def test_record_without_a_program_is_a_leftover_candidate(self):
         cask = self.root / "opt/homebrew/Caskroom/former-app"
-        receipt = cask / ".metadata/INSTALL_RECEIPT.json"
-        receipt.parent.mkdir(parents=True)
-        receipt.write_text(json.dumps({"source": {"version": "1.0"}, "uninstall_artifacts": [
-            {"app": ["Former App.app"]},
-        ]}))
+        receipt = make_cask_receipt(cask, "1.0", [{"app": ["Former App.app"]}])
         session = self.start()
         session.search(cask.name)
         session.expect("Main program not found in the checked locations")
@@ -2150,8 +2127,7 @@ class DefaultBuildTests(IsolatedTests):
     def test_cannot_authorize_container_cleanup_by_redirecting_home(self):
         bundle_id = "org.lfd.redirectedhome42A2"
         container = make_container(self.home, bundle_id)
-        trash = self.home / ".Trash"
-        trash.mkdir(mode=0o700)
+        trash = self.make_trash()
         session = self.start()
         session.search(bundle_id)
         session.expect(re.escape(str(container)))
