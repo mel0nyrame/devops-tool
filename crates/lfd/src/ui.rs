@@ -29,54 +29,135 @@ const MUTED: Style = Style::new().add_modifier(Modifier::DIM);
 const WARNING: Style = STRONG.fg(Color::Yellow);
 const DANGER: Style = STRONG.fg(Color::Red);
 
-pub fn draw_search(frame: &mut Frame, language: Language, input: &str, error: &str) {
+#[derive(Clone, Copy, PartialEq)]
+pub enum SearchMode {
+    Exact,
+    Fuzzy,
+    Leftovers,
+}
+
+impl SearchMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Exact => Self::Fuzzy,
+            Self::Fuzzy => Self::Leftovers,
+            Self::Leftovers => Self::Exact,
+        }
+    }
+
+    fn position(self) -> u8 {
+        match self {
+            Self::Exact => 1,
+            Self::Fuzzy => 2,
+            Self::Leftovers => 3,
+        }
+    }
+
+    fn name(self, language: Language) -> &'static str {
+        match self {
+            Self::Exact => tr!(language, "Exact search", "精确查找"),
+            Self::Fuzzy => tr!(language, "Fuzzy search", "模糊搜索"),
+            Self::Leftovers => tr!(language, "Leftover scan", "残留扫描"),
+        }
+    }
+
+    fn action(self, language: Language) -> &'static str {
+        match self {
+            Self::Exact => tr!(language, "Exact search", "精确查找"),
+            Self::Fuzzy => tr!(language, "Fuzzy search", "模糊搜索"),
+            Self::Leftovers => tr!(language, "Scan for leftovers", "扫描残留"),
+        }
+    }
+
+    fn field_label(self, language: Language) -> &'static str {
+        match self {
+            Self::Exact => tr!(language, "Exact name or identifier", "精确名称或标识符"),
+            Self::Fuzzy => tr!(language, "Name fragment", "名称片段"),
+            Self::Leftovers => "",
+        }
+    }
+
+    fn help(self, language: Language) -> &'static str {
+        match self {
+            Self::Exact => tr!(
+                language,
+                "Application name or Bundle ID, command name, Homebrew package, or .pkg package ID.",
+                "输入应用名称、Bundle ID、命令名、Homebrew 包名或 .pkg 包标识符。"
+            ),
+            Self::Fuzzy => tr!(
+                language,
+                "Part of a name; case does not matter. The results are read-only.",
+                "名称片段，不区分大小写。结果仅供查看。"
+            ),
+            Self::Leftovers => tr!(
+                language,
+                "No query; the scan reads entry names in the user data directories. The results are read-only.",
+                "无需输入。扫描读取用户数据目录中的条目名称。结果仅供查看。"
+            ),
+        }
+    }
+}
+
+pub fn draw_search(
+    frame: &mut Frame,
+    language: Language,
+    mode: SearchMode,
+    input: &str,
+    error: &str,
+) {
     let body = screen(
         frame,
         tr!(language, "Search", "查找"),
         "",
         &[
-            ("Enter", tr!(language, "Exact search", "精确查询")),
-            ("F2", tr!(language, "Scan for leftovers", "扫描残留")),
-            ("F3", tr!(language, "Fuzzy search", "模糊搜索")),
+            ("Tab", tr!(language, "Next mode", "切换模式")),
+            ("Enter", mode.action(language)),
             ("Esc", tr!(language, "Quit", "退出")),
         ],
     );
     let [card] = Layout::horizontal([Constraint::Max(76)])
         .flex(Flex::Center)
         .areas(body);
-    let [card] = Layout::vertical([Constraint::Max(11)])
+    let [card] = Layout::vertical([Constraint::Max(12)])
         .flex(Flex::Center)
         .areas(card);
     let block = section(tr!(language, "Find an application", "查找应用"));
     let inner = block.inner(card);
     frame.render_widget(block, card);
-    let [help, field, hint] = Layout::vertical([
+    let [mode_line, help, field, hint] = Layout::vertical([
+        Constraint::Length(1),
         Constraint::Length(if inner.width < 42 { 3 } else { 2 }),
-        Constraint::Length(3),
+        Constraint::Length(if mode == SearchMode::Leftovers { 0 } else { 3 }),
         Constraint::Min(0),
     ])
     .areas(inner);
+    let position = tr!(language, "Mode {}/3", "模式 {}/3", mode.position());
     frame.render_widget(
-        Paragraph::new(tr!(
-            language,
-            "Application name or Bundle ID, command name, Homebrew package, or .pkg package ID.",
-            "输入应用名称、Bundle ID、命令名、Homebrew 包名或 .pkg 包标识符。"
-        ))
-        .wrap(Wrap { trim: true }),
+        Paragraph::new(Line::from(vec![
+            Span::styled(position, MUTED),
+            Span::raw("  "),
+            Span::styled(mode.name(language), STRONG),
+        ])),
+        mode_line,
+    );
+    frame.render_widget(
+        Paragraph::new(mode.help(language)).wrap(Wrap { trim: true }),
         help,
     );
 
-    let field_block = section(tr!(language, "Query", "查询")).border_style(ACCENT);
-    let field_width = usize::from(field_block.inner(field).width);
-    let line = Line::from(vec![Span::raw(visible(input)), Span::styled(" ", FOCUS)]);
-    let offset = line
-        .width()
-        .saturating_sub(field_width)
-        .min(u16::MAX.into()) as u16;
-    frame.render_widget(
-        Paragraph::new(line).scroll((0, offset)).block(field_block),
-        field,
-    );
+    if mode != SearchMode::Leftovers {
+        let field_block = section(mode.field_label(language)).border_style(ACCENT);
+        let field_width = usize::from(field_block.inner(field).width);
+        let line = Line::from(vec![Span::raw(visible(input)), Span::styled(" ", FOCUS)]);
+        let offset = line
+            .width()
+            .saturating_sub(field_width)
+            .min(u16::MAX.into()) as u16;
+        frame.render_widget(
+            Paragraph::new(line).scroll((0, offset)).block(field_block),
+            field,
+        );
+    }
     let message = if error.is_empty() {
         Line::from(tr!(
             language,

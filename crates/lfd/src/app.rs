@@ -8,7 +8,7 @@ use crate::{
     discovery::{Item, Report, Search, read_only},
     i18n::{Language, tr},
     locations::Locations,
-    ui,
+    ui::{self, SearchMode},
 };
 
 enum View {
@@ -47,6 +47,7 @@ pub fn run(
     language: Language,
 ) -> io::Result<()> {
     let mut view = View::Search;
+    let mut search_mode = SearchMode::Exact;
     let mut input = String::new();
     let mut error = "";
     let mut selection = ListState::default().with_selected(Some(0));
@@ -55,7 +56,7 @@ pub fn run(
     let mut detail_scroll = 0_u16;
     loop {
         terminal.draw(|frame| match &view {
-            View::Search => ui::draw_search(frame, language, &input, error),
+            View::Search => ui::draw_search(frame, language, search_mode, &input, error),
             View::Choose(check) => ui::draw_choices(
                 frame,
                 language,
@@ -128,32 +129,49 @@ pub fn run(
             _ => {}
         }
         match view {
-            View::Search => match key.code {
-                KeyCode::Char(ch)
-                    if !key
+            View::Search => {
+                let selected = match key.code {
+                    KeyCode::F(2) => Some(SearchMode::Leftovers),
+                    KeyCode::F(3) => Some(SearchMode::Fuzzy),
+                    KeyCode::Enter => Some(search_mode),
+                    _ => None,
+                };
+                let Some(mode) = selected else {
+                    let plain = !key
                         .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                {
-                    input.push(ch);
-                    error = "";
-                }
-                KeyCode::Backspace => {
-                    input.pop();
-                    error = "";
-                }
-                KeyCode::F(2) => {
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+                    let editing = search_mode != SearchMode::Leftovers && plain;
+                    match key.code {
+                        KeyCode::Tab => {
+                            search_mode = search_mode.next();
+                            error = "";
+                        }
+                        KeyCode::Char(ch) if editing => {
+                            input.push(ch);
+                            error = "";
+                        }
+                        KeyCode::Backspace if search_mode != SearchMode::Leftovers => {
+                            input.pop();
+                            error = "";
+                        }
+                        _ => {}
+                    }
+                    continue;
+                };
+                search_mode = mode;
+                error = "";
+                if mode == SearchMode::Leftovers {
                     terminal.draw(|frame| ui::draw_scanning(frame, language))?;
                     view = View::ReadOnly(read_only::scan(locations), false);
-                }
-                KeyCode::Enter | KeyCode::F(3) => {
+                } else {
                     let query = input.trim();
-                    let fuzzy = key.code == KeyCode::F(3);
+                    let fuzzy = mode == SearchMode::Fuzzy;
                     if query.is_empty() {
                         error = if fuzzy {
                             tr!(
                                 language,
-                                "Enter a non-empty name fragment before pressing F3.",
-                                "请先输入名称片段，再按 F3。"
+                                "Enter a non-empty name fragment, then press Enter.",
+                                "请先输入名称片段，再按 Enter。"
                             )
                         } else {
                             tr!(
@@ -187,8 +205,7 @@ pub fn run(
                         };
                     }
                 }
-                _ => {}
-            },
+            }
             View::Choose(check) => {
                 if key.code == KeyCode::Enter {
                     view = View::results(check.report(
