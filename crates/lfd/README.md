@@ -10,7 +10,7 @@ cargo run --locked --offline -p lfd
 
 ## Search prompt modes
 
-The search prompt runs one of three modes. Press `Tab` to switch to the next mode without searching, and `Enter` to run the mode shown at the top of the prompt. Switching keeps the typed text, and the selected mode stays when `b` returns from a results page.
+The search prompt runs one of three modes. Press `Tab` to switch to the next mode without searching, and `Enter` to run the mode shown at the top of the prompt. Switching keeps the typed text. On a read-only results page, `b` returns to the prompt and keeps the selected mode; exact-search results have no return key and keep their existing shortcuts.
 
 | Mode | Field label | `Enter` action |
 | --- | --- | --- |
