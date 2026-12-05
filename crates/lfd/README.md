@@ -8,14 +8,17 @@
 cargo run --locked --offline -p lfd
 ```
 
-## Search prompt shortcuts
+## Search prompt modes
 
-| Key | Action |
-| --- | --- |
-| `Enter` | Search by full name or exact identifier. Only this mode can lead to cleanup. |
-| `F2` | Scan for leftover candidates without a query. The results are read-only. |
-| `F3` | Search for the typed name fragment. The results are read-only. |
-| `Esc` | Quit. |
+The search prompt runs one of three modes. Press `Tab` to switch to the next mode without searching, and `Enter` to run the mode shown at the top of the prompt. Switching keeps the typed text, and the selected mode stays when `b` returns from a results page.
+
+| Mode | Field label | `Enter` action |
+| --- | --- | --- |
+| Exact search | Exact name or identifier | Exact lookup. Only this mode can lead to cleanup. |
+| Fuzzy search | Name fragment | Read-only name-fragment search. |
+| Leftover scan | No field; the input is hidden and ignored | Read-only scan for leftover candidates. |
+
+`Esc` quits from the prompt. `F2` and `F3` remain compatibility shortcuts for the leftover scan and fuzzy search: each selects its mode and runs it. They are not shown in the interface.
 
 For an exact search, enter an application name, exact Bundle ID, command name, exact Homebrew package name, or exact `.pkg` package ID, then press `Enter`. `lfd` does not take command-line arguments or accept paths as queries. If distinct identities match, choose one with `↑`/`↓` and `Enter`; filename-only artifacts are not assigned to the chosen identity.
 
@@ -44,10 +47,10 @@ See the [terminal language decision](../../docs/adr/2026-11-29-lfd-terminal-lang
 
 On either read-only results page, use `↑`/`↓` to browse and `PgUp`/`PgDn` to scroll the evidence. Press `i` to open the list of checks that could not be completed, and `i` again to return to the results. Press `b` to return to the prompt without clearing the input, or `q` or `Esc` to quit. You cannot select items for cleanup on these pages.
 
-- **`F2` — Unqueried leftover scan.** Checks immediate entry names in `~/Library/Caches`, `~/Library/Logs`, and `~/Library/Saved Application State`. In Saved Application State, an entry must end in `.savedState`; the suffix is removed before checking the name. The remaining name must have the shape of a Bundle ID: at least two dot-separated parts containing only ASCII letters, digits, or hyphens. The name suggests a Bundle ID; it does not verify ownership. For each distinct ID, `lfd` uses the same app, command, Homebrew, and registered `.pkg` program checks used for app containers. It omits entries when a main program is found, shows a leftover candidate when the checks complete without finding one, and shows a possible match when a required check cannot be completed. The evidence distinguishes a failure linked to the selected ID from failures the scan cannot link to that ID. Press `i` to inspect the paths and errors.
+- **Leftover scan.** Checks immediate entry names in `~/Library/Caches`, `~/Library/Logs`, and `~/Library/Saved Application State`. In Saved Application State, an entry must end in `.savedState`; the suffix is removed before checking the name. The remaining name must have the shape of a Bundle ID: at least two dot-separated parts containing only ASCII letters, digits, or hyphens. The name suggests a Bundle ID; it does not verify ownership. For each distinct ID, `lfd` uses the same app, command, Homebrew, and registered `.pkg` program checks used for app containers. It omits entries when a main program is found, shows a leftover candidate when the checks complete without finding one, and shows a possible match when a required check cannot be completed. The evidence distinguishes a failure linked to the selected ID from failures the scan cannot link to that ID. Press `i` to inspect the paths and errors.
 
   The interface shows a scanning message before work begins. The scan inspects at most 2,000 immediate entries across the three directories and checks at most 50 distinct IDs. It stops starting new work after a 3-second budget. A directory read or program check already in progress is not interrupted, so this is not a fixed deadline. The result marks the scan incomplete if a limit leaves entries or IDs unchecked, or if a data location or entry cannot be checked. Entries whose IDs were not checked are not listed.
-- **`F3` — Fuzzy search.** Matches a non-empty, consecutive name fragment without regard to case. For example, `studio` matches `Visual Studio Code`, but `vsc` does not. Searches app directory names (without `.app`), `CFBundleDisplayName`, `CFBundleName`, and immediate entry names in the user data directories listed below. It keeps dots in ordinary names, so `node.js` can match `Node.js.app` and `SomeApp` can match `SomeApp.log`. It skips likely identifier keys: directory or link names, and names with a listed suffix removed, that have three or more Bundle ID parts. It does not search identifier fields, `PATH`, Homebrew records, `.pkg` receipts, shared reference contents, or the home directory itself. The scan limits for `F2` do not apply to `F3`. Use the full name or exact identifier with `Enter` to inspect an application and its related evidence.
+- **Fuzzy search.** Matches a non-empty, consecutive name fragment without regard to case. For example, `studio` matches `Visual Studio Code`, but `vsc` does not. Searches app directory names (without `.app`), `CFBundleDisplayName`, `CFBundleName`, and immediate entry names in the user data directories listed below. It keeps dots in ordinary names, so `node.js` can match `Node.js.app` and `SomeApp` can match `SomeApp.log`. It skips likely identifier keys: directory or link names, and names with a listed suffix removed, that have three or more Bundle ID parts. It does not search identifier fields, `PATH`, Homebrew records, `.pkg` receipts, shared reference contents, or the home directory itself. The scan limits for the leftover scan do not apply to fuzzy search. In exact search mode, use the full name or exact identifier with `Enter` to inspect an application and its related evidence.
 
 ## Exact search scope: main programs and entry names
 

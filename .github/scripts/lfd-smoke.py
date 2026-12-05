@@ -861,10 +861,108 @@ class TrashTests(IsolatedTests):
         self.assertEqual(existing.read_text(), "already in Trash")
 
 
-class ReadOnlySearchTests(IsolatedTests):
-    F2 = b"\x1bOQ"
-    F3 = b"\x1bOR"
+class SearchModeTests(IsolatedTests):
+    def test_tab_cycles_modes_without_searching_and_keeps_input(self):
+        make_app(self.root / "Applications", "Editor.app", "Editor", "org.lfd.editor")
+        session = self.start(size=(24, 64))
+        session.expect("Mode 1/3.*Exact search")
+        session.expect("Exact name or identifier")
+        session.expect("Tab Next mode.*Enter Exact search")
+        session.send(b"Editor")
+        session.expect(r"│ Editor")
+        session.send(b"\t")
+        session.expect("Mode 2/3.*Fuzzy search")
+        session.expect("Name fragment")
+        session.expect("Enter Fuzzy search")
+        session.expect(r"│ Editor")
+        self.assertNotIn("Fuzzy matches", session.screen.text())
+        self.assertNotIn("Results", session.screen.text())
+        session.send(b"\t")
+        session.expect("Mode 3/3.*Leftover scan")
+        session.expect("Enter Scan for leftovers")
+        self.assertNotIn("Name fragment", session.screen.text())
+        self.assertNotIn("│ Editor", session.screen.text())
+        session.send(b"ignored query")
+        session.expect("Mode 3/3.*Leftover scan")
+        self.assertNotIn("ignored", session.screen.text())
+        self.assertNotIn("Results", session.screen.text())
+        session.send(b"\t")
+        session.expect("Mode 1/3.*Exact search")
+        session.expect(r"│ Editor")
+        session.quit(b"\x1b")
 
+    def test_leftover_scan_ignores_the_query_and_keeps_input_and_mode(self):
+        make_app(self.root / "Applications", "Editor.app", "Visual Studio Code", "org.lfd.editor")
+        leftover = self.home / "Library/Logs/org.lfd.missing"
+        leftover.mkdir(parents=True)
+        session = self.start(size=(24, 64))
+        session.send(b"studio\t\t\r")
+        session.expect("Unqueried leftover scan")
+        session.expect("Leftover candidate")
+        session.expect(re.escape(str(leftover)))
+        session.expect("b Search prompt")
+        self.assertNotIn("Visual Studio Code", session.screen.text())
+        session.send(b"b")
+        session.expect("Mode 3/3.*Leftover scan")
+        self.assertNotIn("Name fragment", session.screen.text())
+        self.assertNotIn("studio", session.screen.text())
+        session.send(b"\t")
+        session.expect("Mode 1/3.*Exact search")
+        session.expect(r"│ studio")
+        session.quit(b"\x1b")
+
+    def test_mode_labels_and_hints_are_localized_in_a_narrow_terminal(self):
+        cases = [
+            ("en", "Application name or Bundle ID", [
+                "Mode 1/3", "Exact name or identifier", "Tab Next mode", "Enter Exact search",
+                "Mode 2/3", "Fuzzy search", "Name fragment", "Enter Fuzzy search",
+                "Mode 3/3", "Leftover scan", "Enter Scan for leftovers",
+            ]),
+            ("zh-CN", "查找应用", [
+                "模式 1/3", "精确名称或标识符", "Tab 切换模式", "Enter 精确查找",
+                "模式 2/3", "模糊搜索", "名称片段", "Enter 模糊搜索",
+                "模式 3/3", "残留扫描", "Enter 扫描残留",
+            ]),
+        ]
+        for locale, prompt, labels in cases:
+            with self.subTest(locale=locale):
+                session = self.start(size=(24, 64), locale={"LFD_LANG": locale}, prompt=prompt)
+                for label in labels[:4]:
+                    session.expect(label)
+                session.send(b"\t")
+                for label in labels[4:8]:
+                    session.expect(label)
+                session.send(b"\t")
+                for label in labels[8:]:
+                    session.expect(label)
+                self.assertNotIn(labels[6], session.screen.text())
+                session.quit(b"\x1b")
+
+    def test_legacy_f2_and_f3_run_and_select_their_modes(self):
+        make_app(self.root / "Applications", "Editor.app", "Visual Studio Code", "org.lfd.editor")
+        leftover = self.home / "Library/Logs/org.lfd.missing"
+        leftover.mkdir(parents=True)
+        session = self.start()
+        session.expect("Mode 1/3.*Exact search")
+        session.send(b"\x1bOR")
+        session.expect("Mode 2/3.*Fuzzy search")
+        session.expect("Enter a non-empty name fragment")
+        session.send(b"studio\x1bOR")
+        session.expect("Fuzzy matches")
+        session.send(b"b")
+        session.expect("Mode 2/3.*Fuzzy search")
+        session.expect(r"│ studio")
+        session.send(b"\x1bOQ")
+        session.expect("Unqueried leftover scan")
+        session.expect(re.escape(str(leftover)))
+        session.send(b"b")
+        session.expect("Mode 3/3.*Leftover scan")
+        session.send(b"\r")
+        session.expect("Unqueried leftover scan")
+        session.quit()
+
+
+class ReadOnlySearchTests(IsolatedTests):
     def test_fuzzy_search_matches_name_fragments_only_and_preserves_input(self):
         app = make_app(self.root / "Applications", "Editor.app", "Visual Studio Code", "org.lfd.editor")
         make_app(self.root / "Applications", "Notes.app", "Notes", "org.lfd.studio")
@@ -876,10 +974,13 @@ class ReadOnlySearchTests(IsolatedTests):
         config.parent.mkdir(parents=True)
         config.write_text('{"tool": "studio"}')
         session = self.start()
-        session.expect("Enter Exact search.*F2 Scan for leftovers.*F3 Fuzzy search")
-        session.send(self.F3)
+        session.expect("Tab Next mode.*Enter Exact search.*Esc Quit")
+        session.send(b"\t")
+        session.expect("Mode 2/3.*Fuzzy search")
+        session.expect("Name fragment")
+        session.send(b"\r")
         session.expect("Enter a non-empty name fragment")
-        session.send(b"sTuDiO" + self.F3)
+        session.send(b"sTuDiO\r")
         session.expect("Fuzzy matches")
         session.expect(re.escape(str(app)))
         session.expect("Matched on CFBundleDisplayName")
@@ -894,7 +995,10 @@ class ReadOnlySearchTests(IsolatedTests):
         session.expect("View only: read-only search result")
         session.send(b"b")
         session.expect("Find an application")
+        session.expect("Mode 2/3.*Fuzzy search")
         session.expect(r"│ sTuDiO")
+        session.send(b"\t\t")
+        session.expect("Mode 1/3.*Exact search")
         session.send(b"\x7f" * 6 + b"Visual Studio Code\r")
         session.expect("Related items")
         session.expect(re.escape(str(app)))
@@ -903,7 +1007,7 @@ class ReadOnlySearchTests(IsolatedTests):
     def test_fuzzy_search_does_not_match_nonconsecutive_letters(self):
         make_app(self.root / "Applications", "Editor.app", "Visual Studio Code", "org.lfd.editor")
         session = self.start()
-        session.send(b"vsc" + self.F3)
+        session.send(b"\tvsc\r")
         session.expect("No matching items")
         session.quit(b"\x1b")
 
@@ -919,12 +1023,13 @@ class ReadOnlySearchTests(IsolatedTests):
         (library / "Preferences").mkdir()
         (library / "Preferences/org.lfd.someapp.plist").touch()
         session = self.start()
-        session.send(b"node.js" + self.F3)
+        session.send(b"\tnode.js\r")
         session.expect("Node.js.app")
         session.expect("Matched on bundle directory name")
         session.send(b"b")
         session.expect("Find an application")
-        session.send(b"\x7f" * 7 + b"SomeApp" + self.F3)
+        session.expect("Mode 2/3.*Fuzzy search")
+        session.send(b"\x7f" * 7 + b"SomeApp\r")
         session.expect(r"Fuzzy matches  /  SomeApp")
         for name in ["SomeApp.log", "SomeApp.2024-11-30.log", "SomeApp.d"]:
             session.expect(re.escape(name))
@@ -935,16 +1040,18 @@ class ReadOnlySearchTests(IsolatedTests):
         make_app(self.root / "Applications", "Editor.app", "Visual Studio Code", "org.lfd.editor")
         (self.home / "Library/Logs/org.lfd.missing").mkdir(parents=True)
         session = self.start(size=(24, 64), locale={"LFD_LANG": "zh-CN"}, prompt="查找应用")
-        session.expect("F2 扫描残留")
-        session.expect("F3 模糊搜索")
-        session.send(b"studio" + self.F3)
+        session.expect("Enter 精确查找")
+        session.send(b"\t")
+        session.expect("模式 2/3.*模糊搜索")
+        session.expect("Enter 模糊搜索")
+        session.send(b"studio\r")
         session.expect("模糊匹配")
         session.expect("Editor.app")
         session.expect("仅供查看：只读查找结果。")
         session.expect("b 返回输入页")
         session.send(b"b")
         session.expect("查找应用")
-        session.send(self.F2)
+        session.send(b"\t\r")
         session.expect("无查询残留扫描")
         session.expect("残留候选")
         session.expect("b 返回输入页")
@@ -978,7 +1085,7 @@ class ReadOnlySearchTests(IsolatedTests):
         saved.mkdir(parents=True)
         saved.with_name("org.lfd.nosuffix").mkdir()
         session = self.start()
-        session.send(self.F2)
+        session.send(b"\t\t\r")
         session.expect("Unqueried leftover scan")
         session.expect("Scanning", terminal=True)
         session.expect("Leftover candidate")
@@ -998,7 +1105,7 @@ class ReadOnlySearchTests(IsolatedTests):
         (self.home / "Library/Logs" / bundle_id).mkdir(parents=True)
         receipt = make_receipt(self.root, bundle_id, "Broken installer")
         session = self.start()
-        session.send(self.F2)
+        session.send(b"\t\t\r")
         session.expect("Possible match")
         session.expect("A check linked to this Bundle ID could not be completed")
         self.assertNotIn("Some failed checks could not be tied to a Bundle ID", session.screen.text())
@@ -1008,7 +1115,7 @@ class ReadOnlySearchTests(IsolatedTests):
         session.expect(re.escape(str(receipt.with_suffix(".bom"))))
         session.expect("b Search prompt")
         session.send(b"b")
-        session.expect("Application name or Bundle ID")
+        session.expect("Mode 3/3.*Leftover scan")
         session.quit(b"\x1b")
 
     def test_scan_distinguishes_unassigned_failures_from_matching_receipt_failures(self):
@@ -1021,7 +1128,7 @@ class ReadOnlySearchTests(IsolatedTests):
         make_receipt(self.root, "org.lfd.receipt", "Broken installer")
 
         session = self.start()
-        session.send(self.F2)
+        session.send(b"\t\t\r")
         session.expect("Name suggests Bundle ID: org.lfd.other")
         session.expect("Possible match")
         session.expect("Some failed checks could not be tied to a Bundle ID")
@@ -1037,7 +1144,7 @@ class ReadOnlySearchTests(IsolatedTests):
         (library / "Logs/org.lfd.missing").mkdir(parents=True)
         (library / "Caches").write_text("not a directory")
         session = self.start()
-        session.send(self.F2)
+        session.send(b"\t\t\r")
         session.expect("Scan incomplete: some data entries could not be checked")
         session.expect("Leftover candidate")
         session.send(b"i")
@@ -1050,7 +1157,7 @@ class ReadOnlySearchTests(IsolatedTests):
         for index in range(51):
             (logs / f"org.lfd.entry{index:02}").mkdir()
         session = self.start()
-        session.send(self.F2)
+        session.send(b"\t\t\r")
         session.expect("Scan incomplete: scan limit reached")
         session.send(b"\x1b[B" * 50)
         session.expect(re.escape(str(logs / "org.lfd.entry49")))
@@ -1066,7 +1173,7 @@ class ReadOnlySearchTests(IsolatedTests):
         saved = library / "Saved Application State/org.lfd.overlimit.savedState"
         saved.mkdir(parents=True)
         session = self.start()
-        session.send(self.F2)
+        session.send(b"\t\t\r")
         session.expect("Scan incomplete: scan limit reached")
         session.expect("No matching items")
         session.quit()
@@ -2166,5 +2273,5 @@ class DefaultBuildTests(IsolatedTests):
 
 if __name__ == "__main__":
     BINARY = os.path.abspath(sys.argv[1])
-    tests = sys.argv[2:] or ["FixtureTests", "CommandTests", "TrashTests", "ContainerTests", "LayoutTests", "LanguageTests", "ReadOnlySearchTests"]
+    tests = sys.argv[2:] or ["FixtureTests", "CommandTests", "TrashTests", "ContainerTests", "LayoutTests", "LanguageTests", "SearchModeTests", "ReadOnlySearchTests"]
     unittest.main(argv=[sys.argv[0], *tests], verbosity=2)
