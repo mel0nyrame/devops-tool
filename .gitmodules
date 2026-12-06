@@ -1,0 +1,4 @@
+[submodule "crates/linklens"]
+	path = crates/linklens
+	url = https://github.com/mel0nyrame/LinkLens.git
+	branch = dev

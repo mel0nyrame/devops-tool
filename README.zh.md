@@ -4,6 +4,8 @@
 
 两个已发布的 Rust 命令行工具，用于查看本机状态。用 [`fsz`](#fsz) 查看文件和目录的大小。用 [`rmem`](#rmem) 查看哪些进程占用内存。仅从源码运行的 [`lfd`](crates/lfd/README.zh.md) 可在 macOS 上检查可能的应用卸载残留，并将核实归属的应用容器移到废纸篓。
 
+[LinkLens](#linklens) 提供交互式 IP 和网络诊断。
+
 <p align="center">
   <a href="#fsz"><img src="docs/assets/readme/fsz-overview.webp" width="48%" alt="文件树和大小条形图。跳到 fsz 运行截图。"></a>
   <a href="#rmem"><img src="docs/assets/readme/rmem-overview.webp" width="48%" alt="内存用量和进程列表。跳到 rmem 运行截图。"></a>
@@ -70,6 +72,20 @@ cargo install --locked --path crates/rmem
 如有需要，将 Cargo 的二进制目录加入 `PATH`。Unix 上的默认目录为 `$HOME/.cargo/bin`。Windows 上的默认目录为 `%USERPROFILE%\.cargo\bin`。
 
 如需直接从源码试用，运行 `cargo run --locked -p fsz -- .` 或 `cargo run --locked -p rmem`。
+
+### LinkLens
+
+[LinkLens](crates/linklens) 是在终端中检查公网 IP 和网络连通性的交互式工具。[LinkLens 仓库](https://github.com/mel0nyrame/LinkLens)通过 Git 子模块存放在 `crates/linklens`。它使用自己的 Cargo 锁文件和发布流程，独立于 devops-tool 的工作区和套件包。
+
+在 devops-tool 仓库根目录执行以下命令，检出已记录的版本，然后用 Rust 和 Cargo 从源码安装。
+
+```sh
+git submodule update --init -- crates/linklens
+cargo install --locked --path crates/linklens
+linklens
+```
+
+子模块固定在 LinkLens 的 `dev` 分支上的一个提交。需要升级时，运行 `git submodule update --init --remote -- crates/linklens`，再从 devops-tool 暂存并提交 `crates/linklens` 的变更。用法和预编译版本见 [LinkLens 使用指南](https://github.com/mel0nyrame/LinkLens#readme)。
 
 ## 平台状态
 

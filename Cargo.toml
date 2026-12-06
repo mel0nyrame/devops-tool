@@ -1,3 +1,4 @@
 [workspace]
 members = ["crates/fsz", "crates/lfd", "crates/rmem"]
+exclude = ["crates/linklens"]
 resolver = "3"

@@ -12,6 +12,8 @@ The repository contains two independent Rust tools: `fsz` measures file and dire
 
 The maintainer selected a root Cargo workspace with independent members at `crates/fsz/` and `crates/rmem/`. The workspace owns the shared lockfile, project overview, and workspace-wide validation; each crate owns its manifest, source, and tool documentation. Future Rust tools can join as independent members. Both crates use the root lockfile and root build-output ignore rules.
 
+LinkLens is maintained in its own repository and is available under `crates/linklens/` as a Git submodule. The root workspace excludes this path so LinkLens keeps its own lockfile, build, and release process. A regular devops-tool checkout can build and test its workspace without initializing LinkLens.
+
 Preserve existing command usage and core interactions. Verify each platform with a native build and a core smoke check. The layout does not depend on the repository name, and the [distribution proposal](2026-11-20-npm-cli-distribution.md) does not require creating npm packaging during the port.
 
 ## Alternatives

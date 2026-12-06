@@ -12,6 +12,8 @@
 
 项目维护者选定根 Cargo workspace，将两个独立 crate 放入 `crates/fsz/` 和 `crates/rmem/`。根目录负责 Cargo 锁文件、项目说明及全仓验证；各工具保有自己的 manifest、源码和工具文档。未来的 Rust 工具可在 `crates/` 下加入为独立成员。两个 crate 共用根锁文件和根目录的构建产物忽略规则。
 
+LinkLens 在独立仓库中维护，并通过 Git 子模块存放在 `crates/linklens/`。根工作区排除这个路径，LinkLens 使用自己的锁文件、构建和发布流程。常规检出的 devops-tool 可以直接构建和测试根工作区，无需初始化 LinkLens。
+
 已确认保留现有命令用法和核心交互。三端支持以各操作系统原生构建和核心功能冒烟检查为准；未实测的系统不计为已验证。目录名不依赖仓库名，[分发方案](2026-11-20-npm-cli-distribution.zh.md)也不要求在移植阶段创建 npm 目录。
 
 ## 备选方案
