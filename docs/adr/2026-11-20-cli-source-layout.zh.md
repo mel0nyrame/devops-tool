@@ -19,7 +19,7 @@ LinkLens 在独立仓库中维护，并通过 Git 子模块存放在 `crates/lin
 ## 备选方案
 
 - 根目录直接放两个 crate：路径最短，但工具目录与文档、CI 等项目级内容并列；项目维护者不偏好这种布局。
-- 使用 `tools/` 分组：更直接表达用户看到的是工具，也适合将来容纳非 Rust 工具。当前两个成员都是 Rust crate，`crates/` 更明确表达 Cargo 成员的职责。这两个分组均不改变构建和发布能力。
+- 使用 `tools/` 分组：更直接表达用户看到的是工具，也适合将来容纳非 Rust 工具。在最初的布局中，`crates/` 更准确地描述了两个 Cargo 成员。这两个分组均不改变构建和发布能力。
 - 使用单个 crate 的 `src/bin/`：文件树可以更短，但会把两个独立工具的依赖和包元数据合在一起。`rmem` 已有独立的采集、交互和界面模块，不必为了集中目录牺牲包边界。
 
 [Biome 的 Cargo workspace](https://github.com/biomejs/biome/blob/main/Cargo.toml)使用 `crates/`；[uutils/coreutils 的 workspace](https://github.com/uutils/coreutils/blob/main/Cargo.toml)将工具放在 `src/uu/` 下。两者说明分组是源码组织选择，不要求复用它们的发布或聚合方式。

@@ -19,7 +19,7 @@ Preserve existing command usage and core interactions. Verify each platform with
 ## Alternatives
 
 - Keep both crates at the root: shortest paths, but tool folders sit alongside project-level documentation and CI. The maintainer preferred to group them.
-- Group them under `tools/`: emphasizes user-facing tools and could accommodate non-Rust tools. `crates/` better describes a directory that contains only Cargo members. Either grouping allows the same builds and distribution.
+- Group them under `tools/`: emphasizes user-facing tools and could accommodate non-Rust tools. For the original layout, `crates/` described the two Cargo members more precisely. Either grouping allows the same builds and distribution.
 - Use `src/bin/` in one crate: shortens the tree but combines package metadata and dependencies for independent commands. The separate boundaries also preserve `rmem`'s collection, interaction, and presentation modules within its own crate.
 
 [Biome](https://github.com/biomejs/biome/blob/main/Cargo.toml) groups its Rust crates under `crates/`; [uutils/coreutils](https://github.com/uutils/coreutils/blob/main/Cargo.toml) groups utilities under `src/uu/`. Grouping is a source-layout choice, independent of how these projects aggregate or distribute binaries.
