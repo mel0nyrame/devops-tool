@@ -4,6 +4,8 @@
 
 Two published Rust command-line tools for your local machine. Use [`fsz`](#fsz) to see how large files and folders are. Use [`rmem`](#rmem) to see which processes are using memory. The source-only [`lfd`](crates/lfd/README.md) inspects potential app uninstall leftovers on macOS and can move verified app containers to Trash.
 
+[LinkLens](#linklens) provides interactive IP and network diagnostics.
+
 <p align="center">
   <a href="#fsz"><img src="docs/assets/readme/fsz-overview.webp" width="48%" alt="File tree and size bars. Jump to the fsz screenshot."></a>
   <a href="#rmem"><img src="docs/assets/readme/rmem-overview.webp" width="48%" alt="Memory gauges and process rows. Jump to the rmem screenshot."></a>
@@ -70,6 +72,20 @@ cargo install --locked --path crates/rmem
 If needed, add Cargo's bin directory to `PATH`. The default is `$HOME/.cargo/bin` on Unix or `%USERPROFILE%\.cargo\bin` on Windows.
 
 To try the tools directly from the checkout, run `cargo run --locked -p fsz -- .` or `cargo run --locked -p rmem`.
+
+### LinkLens
+
+[LinkLens](crates/linklens) is an interactive terminal tool for inspecting public IP addresses and network connectivity. It lives at `crates/linklens` as a Git submodule from the [LinkLens repository](https://github.com/mel0nyrame/LinkLens). It uses its own Cargo lockfile and release process, separate from the devops-tool workspace and suite package.
+
+From the devops-tool repository root, check out the recorded revision and install from source with Rust and Cargo.
+
+```sh
+git submodule update --init -- crates/linklens
+cargo install --locked --path crates/linklens
+linklens
+```
+
+The submodule records a specific commit from LinkLens's `dev` branch. To advance it deliberately, run `git submodule update --init --remote -- crates/linklens`, then stage and commit the resulting `crates/linklens` change in devops-tool. See the [LinkLens guide](https://github.com/mel0nyrame/LinkLens#readme) for usage and prebuilt releases.
 
 ## Platform status
 
